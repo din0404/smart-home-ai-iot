@@ -124,12 +124,25 @@ for those conditions while the mode proposal is still awaiting confirmation.
 
 ## Run the Project
 
-Run these commands from the project root:
+### Linux and macOS
+
+Run these commands from a terminal in the project root:
 
 ```bash
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
+python3 test_prediction.py
+PYTHONPATH=. python3 -m streamlit run src/ui/app.py
+```
+
+### Windows (PowerShell)
+
+Run these commands from PowerShell in the project root:
+
+```powershell
+python -m pip install -r requirements.txt
 python test_prediction.py
-PYTHONPATH=. streamlit run src/ui/app.py
+$env:PYTHONPATH = "."
+python -m streamlit run src/ui/app.py
 ```
 
 Before running the activity prediction test, download and extract UCI-HAR as
