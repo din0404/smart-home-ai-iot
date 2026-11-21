@@ -16,12 +16,13 @@ An intelligent smart home automation and personal assistance simulator combining
 - Streamlit dashboard to control the virtual devices and test sensor rules
 - UCI-HAR sample replay with prediction and confirmed activity automation
 - Activity-based modes preserve the door lock state; explicit REST/AWAY modes can lock it
+- SQLite history for predictions and every actual device-state change
 
 ### Upcoming
 - Evaluate confidence calibration before considering automatic activity actions
 - Add context-aware decisions using activity and environmental sensor readings
 - Weather API integration
-- SQLite database
+- Use stored history for context-aware assistant responses
 - Add the assistant to the dashboard
 
 ## Technology Stack
@@ -44,6 +45,8 @@ smart-home-ai-iot/
 │   ├── automation/
 │   │   └── home_automation.py
 │   ├── devices/
+│   ├── storage/
+│   │   └── activity_store.py
 │   ├── ui/
 │   │   └── app.py
 │   ├── utils/
@@ -84,6 +87,16 @@ Activity-based changes preserve the current door-lock state. Selecting the
 `REST` or `AWAY` home mode directly still locks the door. No automatic
 confidence threshold is defined; the confidence must be evaluated before
 considering unattended actions.
+
+## Activity History
+
+Activity predictions and confirmed automation outcomes are stored locally in
+`smart_home.db`. The dashboard displays recent activity predictions and a
+**Past Actions** timeline. It records actual changes from manual controls,
+home modes, sensor rules, and confirmed activity automation, including each
+device's previous and new state. No-op controls are not included. SQLite is
+included with Python, and the database file is ignored by Git. Set
+`SMART_HOME_DB_PATH` to use a different local database path.
 
 ## Run the Project
 
