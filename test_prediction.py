@@ -1,9 +1,13 @@
+from pathlib import Path
+
 import pandas as pd
 
-from src.predict_activity import predict_activity
+from src.utils.predict_activity import predict_activity
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+TEST_FEATURES = PROJECT_ROOT / "dataset" / "UCI HAR" / "test" / "X_test.txt"
 X_test = pd.read_csv(
-    "dataset/UCI_HAR/test/X_test.txt",
+    TEST_FEATURES,
     sep=r"\s+",
     header=None
 )

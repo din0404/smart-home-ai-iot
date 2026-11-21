@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import pandas as pd
 import streamlit as st
 
 from src.automation.home_automation import HomeAutomation
@@ -7,7 +10,12 @@ from src.devices.door_lock import DoorLockDevice
 from src.devices.fan import FanDevice
 from src.devices.lighting import LightingDevice
 from src.devices.sensors import SensorDevice
+from src.utils.predict_activity import ACTIVITIES, predict_activity
 from src.virtual_iot import VirtualSmartHome
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+HAR_TEST_FEATURES = PROJECT_ROOT / "dataset" / "UCI HAR" / "test" / "X_test.txt"
+HAR_TEST_LABELS = PROJECT_ROOT / "dataset" / "UCI HAR" / "test" / "y_test.txt"
 
 
 def initialize_home():
@@ -57,6 +65,21 @@ def cancel_unlock():
 def run_sensor_rules(automation):
     result = automation.apply_sensor_rules()
     st.session_state.sensor_actions = result["actions"]
+
+
+@st.cache_data
+def load_har_test_data(features_path, labels_path):
+    features = pd.read_csv(features_path, sep=r"\s+", header=None)
+    labels = pd.read_csv(labels_path, header=None)
+    return features, labels
+
+
+def apply_predicted_activity(automation, activity, sample_index):
+    result = automation.apply_activity(activity)
+    st.session_state.har_automation_result = {
+        "sample_index": sample_index,
+        **result,
+    }
 
 
 st.set_page_config(page_title="Smart Home", page_icon="🏠", layout="wide")
@@ -238,3 +261,69 @@ with sensors.container(border=True):
             st.success(" · ".join(st.session_state.sensor_actions))
         else:
             st.info("No sensor rules were triggered.")
+
+st.divider()
+st.subheader("Human activity recognition demo")
+st.caption(
+    "Replay a labeled UCI-HAR test sample through the model. "
+    "The prediction only controls devices after you confirm."
+)
+
+if not HAR_TEST_FEATURES.is_file() or not HAR_TEST_LABELS.is_file():
+    st.warning(
+        "UCI-HAR test files were not found. Extract the dataset to "
+        "`dataset/UCI HAR/` to enable this demo."
+    )
+else:
+    test_features, test_labels = load_har_test_data(
+        str(HAR_TEST_FEATURES),
+        str(HAR_TEST_LABELS),
+    )
+    sample_index = st.number_input(
+        "Test sample index",
+        min_value=0,
+        max_value=len(test_features) - 1,
+        value=0,
+        step=1,
+    )
+    sample_index = int(sample_index)
+
+    if st.button("Predict activity", key="predict_activity"):
+        result = predict_activity(test_features.iloc[sample_index].to_numpy())
+        st.session_state.har_prediction = {
+            "sample_index": sample_index,
+            "activity": result["activity"],
+            "confidence": result["confidence"],
+            "actual_activity": ACTIVITIES[
+                int(test_labels.iloc[sample_index, 0])
+            ],
+        }
+        st.session_state.pop("har_automation_result", None)
+
+    prediction = st.session_state.get("har_prediction")
+    if prediction and prediction["sample_index"] == sample_index:
+        prediction_columns = st.columns(3)
+        prediction_columns[0].metric("Predicted activity", prediction["activity"])
+        prediction_columns[1].metric(
+            "Dataset label", prediction["actual_activity"]
+        )
+        prediction_columns[2].metric(
+            "Confidence", f"{prediction['confidence']:.1%}"
+        )
+
+        st.button(
+            "Apply activity automation",
+            key="apply_predicted_activity",
+            on_click=apply_predicted_activity,
+            args=(automation, prediction["activity"], sample_index),
+        )
+
+    automation_result = st.session_state.get("har_automation_result")
+    if automation_result and automation_result["sample_index"] == sample_index:
+        if automation_result["success"]:
+            st.success(
+                f"{automation_result['detected_activity']} applied as "
+                f"{automation_result['selected_mode']} mode."
+            )
+        else:
+            st.warning(automation_result["message"])

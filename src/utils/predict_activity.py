@@ -1,7 +1,10 @@
+from pathlib import Path
+
 import joblib
 import numpy as np
 
-model = joblib.load("models/activity_model.pkl")
+MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "activity_model.pkl"
+model = joblib.load(MODEL_PATH)
 
 ACTIVITIES = {
     1: "WALKING",

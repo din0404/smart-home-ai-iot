@@ -14,10 +14,11 @@ An intelligent smart home automation and personal assistance simulator combining
 - Six virtual devices and rule-based home automation
 - Gemini CLI assistant with controlled home-state, mode, and activity tools
 - Streamlit dashboard to control the virtual devices and test sensor rules
+- UCI-HAR sample replay with prediction and confirmed activity automation
 
 ### Upcoming
-- Connect activity predictions to live sensor data and home automation
-- Add confidence thresholds and context-aware decisions
+- Add a confidence policy for activity-based automation
+- Add context-aware decisions using activity and environmental sensor readings
 - Weather API integration
 - SQLite database
 - Add the assistant to the dashboard
@@ -62,7 +63,8 @@ UCI Human Activity Recognition Using Smartphones:
 
 https://archive.ics.uci.edu/dataset/240/human+activity+recognition+using+smartphones
 
-Download and extract the dataset into the `dataset/` directory.
+Download and extract the dataset as `dataset/UCI HAR/`. Its `test/` directory
+must include `X_test.txt` and `y_test.txt`.
 
 ## Run the Project
 
@@ -77,6 +79,9 @@ Run the activity prediction test:
 ```bash
 python test_prediction.py
 ```
+
+The Streamlit dashboard can replay a test sample, show the model prediction
+and confidence, and apply the matching home-automation rule after confirmation.
 
 Run the Gemini smart-home assistant from the project root:
 
@@ -98,4 +103,5 @@ PYTHONPATH=. streamlit run src/ui/app.py
 ## Project Status
 
 The first virtual-device dashboard and Gemini command-line assistant are
-available. Activity prediction is not yet connected to a live sensor stream.
+available. Activity can be replayed from UCI-HAR data; no hardware or live
+sensor feed is used.
