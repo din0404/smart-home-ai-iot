@@ -10,6 +10,7 @@ from src.devices.door_lock import DoorLockDevice
 from src.devices.fan import FanDevice
 from src.devices.lighting import LightingDevice
 from src.devices.sensors import SensorDevice
+from src.utils.open_meteo import OpenMeteoError
 from src.virtual_iot import VirtualSmartHome
 
 
@@ -220,6 +221,173 @@ class GeminiDashboardAgentTests(unittest.TestCase):
         self.assertTrue(
             response.function_response.response["confirmation_required"]
         )
+
+    def test_leaving_home_can_turn_off_light_and_report_seoul_conditions(self):
+        home = VirtualSmartHome()
+        light = LightingDevice()
+        light.turn_on()
+        home.register_device(light)
+        activity_store = Mock()
+        weather = Mock()
+        weather.get_current_weather.return_value = {
+            "city": "Seoul",
+            "temperature": 18.5,
+            "source": "Open-Meteo",
+        }
+        weather.get_current_air_quality.return_value = {
+            "city": "Seoul",
+            "us_aqi": 61,
+            "us_aqi_category": "Moderate",
+            "source": "Open-Meteo",
+        }
+        calls = [
+            ("set_light_power", {"power": "OFF"}),
+            ("get_seoul_weather", {}),
+            ("get_seoul_air_quality", {}),
+        ]
+        chat = Mock()
+        chat.send_message.side_effect = [
+            SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(name=name, args=args)
+                    for name, args in calls
+                ]
+            ),
+            SimpleNamespace(
+                function_calls=None,
+                text="The light is off. Seoul is 18.5 C with moderate air quality.",
+            ),
+        ]
+        client = Mock()
+        client.chats.create.return_value = chat
+
+        with (
+            patch("src.ai.dashboard_agent.genai.Client", return_value=client),
+            patch(
+                "src.ai.dashboard_agent.OpenMeteoClient",
+                return_value=weather,
+            ),
+        ):
+            agent = GeminiDashboardAgent(
+                HomeAutomation(home),
+                activity_store,
+                api_key="test-key",
+                model="test-model",
+            )
+            result = agent.ask(
+                "I'm leaving home. Turn off the light and tell me the weather "
+                "and air quality in Seoul."
+            )
+
+        self.assertEqual(light.get_state()["power"], "OFF")
+        self.assertEqual(
+            result["text"],
+            "The light is off. Seoul is 18.5 C with moderate air quality.",
+        )
+        weather.get_current_weather.assert_called_once()
+        weather.get_current_air_quality.assert_called_once()
+        activity_store.record_action.assert_called_once()
+
+    def test_weather_failure_is_returned_to_gemini_without_fabrication(self):
+        weather = Mock()
+        weather.get_current_weather.side_effect = OpenMeteoError("service offline")
+        chat = Mock()
+        chat.send_message.side_effect = [
+            SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(name="get_seoul_weather", args={})
+                ]
+            ),
+            SimpleNamespace(
+                function_calls=None,
+                text="I could not retrieve current weather data.",
+            ),
+        ]
+        client = Mock()
+        client.chats.create.return_value = chat
+
+        with (
+            patch("src.ai.dashboard_agent.genai.Client", return_value=client),
+            patch(
+                "src.ai.dashboard_agent.OpenMeteoClient",
+                return_value=weather,
+            ),
+        ):
+            agent = GeminiDashboardAgent(
+                Mock(),
+                Mock(),
+                api_key="test-key",
+                model="test-model",
+            )
+            result = agent.ask("What's the weather in Seoul?")
+
+        self.assertEqual(
+            result["text"],
+            "I could not retrieve current weather data.",
+        )
+        tool_response = chat.send_message.call_args_list[1].args[0][0]
+        self.assertEqual(
+            tool_response.function_response.response,
+            {"error": "service offline"},
+        )
+
+    def test_weather_followup_preserves_pending_away_confirmation(self):
+        weather = Mock()
+        weather.get_current_weather.return_value = {
+            "city": "Seoul",
+            "temperature": 18.5,
+        }
+        chat = Mock()
+        chat.send_message.side_effect = [
+            SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(
+                        name="propose_home_mode",
+                        args={"mode": "AWAY"},
+                    )
+                ]
+            ),
+            SimpleNamespace(
+                function_calls=None,
+                text="I've proposed AWAY. Would you like Seoul weather or air quality?",
+            ),
+            SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(name="get_seoul_weather", args={})
+                ]
+            ),
+            SimpleNamespace(
+                function_calls=None,
+                text="Seoul is currently 18.5 C.",
+            ),
+        ]
+        client = Mock()
+        client.chats.create.return_value = chat
+
+        with (
+            patch("src.ai.dashboard_agent.genai.Client", return_value=client),
+            patch(
+                "src.ai.dashboard_agent.OpenMeteoClient",
+                return_value=weather,
+            ),
+        ):
+            agent = GeminiDashboardAgent(
+                Mock(),
+                Mock(),
+                api_key="test-key",
+                model="test-model",
+            )
+            first_result = agent.ask("I'm going out for a run.")
+            self.assertEqual(first_result["pending_mode"], "AWAY")
+            self.assertIn("weather or air quality", first_result["text"])
+            second_result = agent.ask("Yes, tell me the current temperature.")
+
+        self.assertEqual(second_result["pending_mode"], "AWAY")
+        self.assertEqual(second_result["text"], "Seoul is currently 18.5 C.")
+        weather.get_current_weather.assert_called_once()
+        self.assertIsNotNone(agent.pending_mode)
+        agent.record_mode_result("AWAY", applied=True)
+        self.assertIsNone(agent.pending_mode)
 
 
 if __name__ == "__main__":

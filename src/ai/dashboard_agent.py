@@ -3,6 +3,8 @@ import os
 from google import genai
 from google.genai import types
 
+from src.utils.open_meteo import OpenMeteoClient, OpenMeteoError
+
 
 class GeminiDashboardAgent:
     """Controls virtual devices and answers smart-home questions."""
@@ -13,6 +15,7 @@ class GeminiDashboardAgent:
 
         self.automation = automation
         self.activity_store = activity_store
+        self.weather = OpenMeteoClient()
         self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.pending_mode = None
         self.pending_unlock = False
@@ -29,8 +32,17 @@ class GeminiDashboardAgent:
                     "recorded. For any home mode change, call propose_home_mode "
                     "and wait for user confirmation. For unlocking the main "
                     "door, call request_unlock_main_door and wait for user "
-                    "confirmation. Never claim a mode or door unlock was "
-                    "applied unless the application confirms it."
+                    "confirmation. When the user says they are heading out or "
+                    "going out for a run, propose AWAY but never apply it "
+                    "without confirmation. In the same reply, offer to check "
+                    "the current weather or air quality in Seoul; wait for the "
+                    "user to choose before calling either data tool. Use the "
+                    "Seoul weather and air-quality tools for outdoor conditions, "
+                    "not the simulated indoor sensors, and mention Open-Meteo "
+                    "as the source. If those tools fail, say current data could "
+                    "not be retrieved instead of guessing. "
+                    "Never claim a mode or door unlock was applied unless the "
+                    "application confirms it."
                 ),
                 tools=[
                     types.Tool(
@@ -61,6 +73,14 @@ class GeminiDashboardAgent:
                                     type=types.Type.OBJECT,
                                     properties={},
                                 ),
+                            ),
+                            self._tool(
+                                "get_seoul_weather",
+                                "Get model-based current outdoor weather for Seoul, including temperature in Celsius.",
+                            ),
+                            self._tool(
+                                "get_seoul_air_quality",
+                                "Get current modeled US AQI, PM2.5, and PM10 air-quality readings for Seoul.",
                             ),
                             self._tool(
                                 "set_light_power",
@@ -217,7 +237,6 @@ class GeminiDashboardAgent:
         )
 
     def ask(self, message):
-        self.pending_mode = None
         self.pending_unlock = False
         if self.application_update:
             message = f"{self.application_update}\n\nUser message: {message}"
@@ -236,7 +255,7 @@ class GeminiDashboardAgent:
                         function_call.name,
                         function_call.args,
                     )
-                except ValueError as error:
+                except (OpenMeteoError, ValueError) as error:
                     result = {"error": str(error)}
                 function_responses.append(
                     types.Part.from_function_response(
@@ -266,6 +285,10 @@ class GeminiDashboardAgent:
             return {
                 "predictions": self.activity_store.get_recent_predictions(limit=10)
             }
+        if name == "get_seoul_weather":
+            return self.weather.get_current_weather()
+        if name == "get_seoul_air_quality":
+            return self.weather.get_current_air_quality()
         if name == "propose_home_mode":
             mode = args["mode"].upper()
             if self.pending_unlock:
@@ -396,6 +419,7 @@ class GeminiDashboardAgent:
         }
 
     def record_mode_result(self, mode, applied):
+        self.pending_mode = None
         if applied:
             self.application_update = (
                 f"The user confirmed the proposed {mode} mode, and the "
@@ -408,6 +432,7 @@ class GeminiDashboardAgent:
             )
 
     def record_unlock_result(self, applied):
+        self.pending_unlock = False
         if applied:
             self.application_update = (
                 "The user confirmed the main door unlock, and the "

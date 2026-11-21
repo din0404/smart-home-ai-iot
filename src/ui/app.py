@@ -763,7 +763,7 @@ else:
     prompt = st.chat_input(
         "Ask about or control the home",
         key="gemini_chat_input",
-        disabled=pending_mode is not None or pending_unlock,
+        disabled=pending_unlock,
     )
     if prompt:
         st.session_state.gemini_messages.append(

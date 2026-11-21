@@ -18,12 +18,13 @@ An intelligent smart home automation and personal assistance simulator combining
 - SQLite history for predictions and every actual device-state change
 - Gemini chat in Streamlit for home state, activity history, individual device
   controls, and confirmed mode and door-unlock requests
+- Open-Meteo current weather and air-quality information for Seoul
 
 ### Upcoming
+- Persist virtual-device state across app sessions
+- Allow the weather location to be configured instead of fixed to Seoul
+- Use activity, weather, and air-quality context for recommendations
 - Evaluate confidence calibration before considering automatic activity actions
-- Add context-aware decisions using activity and environmental sensor readings
-- Weather API integration
-- Include weather data in context-aware decisions
 
 ## Technology Stack
 
@@ -95,7 +96,8 @@ Activity predictions and confirmed automation outcomes are stored locally in
 home modes, sensor rules, and confirmed activity automation, including each
 device's previous and new state. No-op controls are not included. SQLite is
 included with Python, and the database file is ignored by Git. Set
-`SMART_HOME_DB_PATH` to use a different local database path.
+`SMART_HOME_DB_PATH` to use a different local database path. The current virtual
+device state is kept in the Streamlit session and resets when that session ends.
 
 ## Gemini Dashboard Assistant
 
@@ -109,6 +111,16 @@ Actions**. Home-mode changes and door unlock requests require confirmation in
 the dashboard, matching the existing manual controls. Gemini uses
 `gemini-3.5-flash-lite` by default; set `GEMINI_MODEL` to another model available
 to your API key if needed.
+
+For the Seoul test location, Gemini can also retrieve current outdoor
+temperature and air quality (US AQI, PM2.5, and PM10) from Open-Meteo. These
+are model-based current estimates, not readings from the simulated indoor
+sensors. The APIs require an internet connection but no additional API key:
+[Weather Forecast API](https://open-meteo.com/en/docs) and
+[Air Quality API](https://open-meteo.com/en/docs/air-quality-api).
+When the user says they are heading out or going for a run, Gemini proposes the
+`AWAY` mode and offers to check Seoul's weather or air quality. The user can ask
+for those conditions while the mode proposal is still awaiting confirmation.
 
 ## Run the Project
 
@@ -130,4 +142,5 @@ created automatically.
 ## Project Status
 
 The virtual-device dashboard and its Gemini assistant are available. Activity
-can be replayed from UCI-HAR data; no hardware or live sensor feed is used.
+can be replayed from UCI-HAR data; no physical hardware or live home sensors
+are used.
