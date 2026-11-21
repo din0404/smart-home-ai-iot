@@ -11,15 +11,16 @@ An intelligent smart home automation and personal assistance simulator combining
 - Trained model saved using Joblib
 - Activity prediction module
 - Activity prediction testing script
+- Six virtual devices and rule-based home automation
+- Gemini CLI assistant with controlled home-state, mode, and activity tools
+- Streamlit dashboard to control the virtual devices and test sensor rules
 
 ### Upcoming
-- Virtual IoT device simulation
-- Gemini AI agent integration
-- Context-aware decision-making
+- Connect activity predictions to live sensor data and home automation
+- Add confidence thresholds and context-aware decisions
 - Weather API integration
-- Personal assistant
 - SQLite database
-- Streamlit dashboard
+- Add the assistant to the dashboard
 
 ## Technology Stack
 
@@ -34,10 +35,22 @@ An intelligent smart home automation and personal assistance simulator combining
 
 ```text
 smart-home-ai-iot/
-├── models/
-├── notebooks/
 ├── src/
-│   └── predict_activity.py
+│   ├── ai/
+│   │   ├── agent.py
+│   │   └── run.py
+│   ├── automation/
+│   │   └── home_automation.py
+│   ├── devices/
+│   ├── ui/
+│   │   └── app.py
+│   ├── utils/
+│   │   └── predict_activity.py
+│   └── virtual_iot.py
+├── models/
+│   └── activity_model.pkl
+├── notebooks/
+├── tests/
 ├── test_prediction.py
 ├── requirements.txt
 └── README.md
@@ -65,6 +78,24 @@ Run the activity prediction test:
 python test_prediction.py
 ```
 
+Run the Gemini smart-home assistant from the project root:
+
+```bash
+python -m src.ai.run
+```
+
+The program prompts for `GEMINI_API_KEY` with hidden input when the environment
+variable is not set. It uses `gemini-3.5-flash-lite` by default for lower
+latency; set `GEMINI_MODEL` to another model available to your API key if
+needed.
+
+Run the virtual device control panel from the project root:
+
+```bash
+PYTHONPATH=. streamlit run src/ui/app.py
+```
+
 ## Project Status
 
-Currently under development. The next phase is virtual IoT device simulation and Gemini AI integration.
+The first virtual-device dashboard and Gemini command-line assistant are
+available. Activity prediction is not yet connected to a live sensor stream.

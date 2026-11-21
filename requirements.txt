@@ -7,5 +7,5 @@ joblib
 jupyter
 streamlit
 plotly
-openai
+google-genai
 python-dotenv
