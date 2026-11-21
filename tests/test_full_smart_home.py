@@ -124,6 +124,13 @@ def main():
     assert light.get_state()["power"] == "OFF"
     assert curtains.get_state()["position"] == 0
 
+    door.unlock()
+    automation.apply_activity("LAYING")
+    assert door.get_state()["locked"] is False
+
+    automation.set_mode("REST")
+    assert door.get_state()["locked"] is True
+
     print("\nActivity automation tests passed!")
 
     # ---------------------------------

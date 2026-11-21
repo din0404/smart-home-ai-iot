@@ -15,9 +15,10 @@ An intelligent smart home automation and personal assistance simulator combining
 - Gemini CLI assistant with controlled home-state, mode, and activity tools
 - Streamlit dashboard to control the virtual devices and test sensor rules
 - UCI-HAR sample replay with prediction and confirmed activity automation
+- Activity-based modes preserve the door lock state; explicit REST/AWAY modes can lock it
 
 ### Upcoming
-- Add a confidence policy for activity-based automation
+- Evaluate confidence calibration before considering automatic activity actions
 - Add context-aware decisions using activity and environmental sensor readings
 - Weather API integration
 - SQLite database
@@ -65,6 +66,24 @@ https://archive.ics.uci.edu/dataset/240/human+activity+recognition+using+smartph
 
 Download and extract the dataset as `dataset/UCI HAR/`. Its `test/` directory
 must include `X_test.txt` and `y_test.txt`.
+
+## Activity Automation Policy
+
+The dashboard replays a selected UCI-HAR test sample and displays the predicted
+activity, its dataset label, and the model confidence. These values are
+informational: devices change only after the user selects **Apply activity
+automation**.
+
+The current activity-to-mode mapping is:
+
+- Walking, walking upstairs/downstairs, and standing → `ACTIVE`
+- Sitting → `RELAX`
+- Laying → `REST`
+
+Activity-based changes preserve the current door-lock state. Selecting the
+`REST` or `AWAY` home mode directly still locks the door. No automatic
+confidence threshold is defined; the confidence must be evaluated before
+considering unattended actions.
 
 ## Run the Project
 

@@ -17,7 +17,7 @@ class HomeAutomation:
 
         return device
 
-    def set_mode(self, mode):
+    def set_mode(self, mode, control_door=True):
         mode = mode.upper()
 
         if mode not in self.VALID_MODES:
@@ -56,7 +56,8 @@ class HomeAutomation:
             fan.set_speed("LOW")
             ac.turn_off()
             curtains.close()
-            door.lock()
+            if control_door:
+                door.lock()
 
         elif mode == "AWAY":
             light.turn_off()
@@ -91,7 +92,7 @@ class HomeAutomation:
                 "message": f"No automation rule for activity: {activity}"
             }
 
-        result = self.set_mode(mode)
+        result = self.set_mode(mode, control_door=False)
 
         return {
             "success": True,
