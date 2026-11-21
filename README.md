@@ -12,7 +12,6 @@ An intelligent smart home automation and personal assistance simulator combining
 - Activity prediction module
 - Activity prediction testing script
 - Six virtual devices and rule-based home automation
-- Gemini CLI assistant with controlled home-state, mode, and activity tools
 - Streamlit dashboard to control the virtual devices and test sensor rules
 - UCI-HAR sample replay with prediction and confirmed activity automation
 - Activity-based modes preserve the door lock state; explicit REST/AWAY modes can lock it
@@ -41,9 +40,7 @@ An intelligent smart home automation and personal assistance simulator combining
 smart-home-ai-iot/
 ├── src/
 │   ├── ai/
-│   │   ├── agent.py
-│   │   ├── dashboard_agent.py
-│   │   └── run.py
+│   │   └── dashboard_agent.py
 │   ├── automation/
 │   │   └── home_automation.py
 │   ├── devices/
@@ -109,44 +106,28 @@ history, control the living-room light, fan, air conditioner, curtains, and
 simulated temperature and motion sensors, and run the sensor rules. Explicit
 device-control requests take effect immediately and are recorded in **Past
 Actions**. Home-mode changes and door unlock requests require confirmation in
-the dashboard, matching the existing manual controls.
+the dashboard, matching the existing manual controls. Gemini uses
+`gemini-3.5-flash-lite` by default; set `GEMINI_MODEL` to another model available
+to your API key if needed.
 
 ## Run the Project
 
-Install dependencies:
+Run these commands from the project root:
 
 ```bash
 pip install -r requirements.txt
-```
-
-Run the activity prediction test:
-
-```bash
 python test_prediction.py
-```
-
-The Streamlit dashboard can replay a test sample, show the model prediction
-and confidence, and apply the matching home-automation rule after confirmation.
-
-Run the Gemini smart-home assistant from the project root:
-
-```bash
-python -m src.ai.run
-```
-
-The program prompts for `GEMINI_API_KEY` with hidden input when the environment
-variable is not set. It uses `gemini-3.5-flash-lite` by default for lower
-latency; set `GEMINI_MODEL` to another model available to your API key if
-needed.
-
-Run the virtual device control panel from the project root:
-
-```bash
 PYTHONPATH=. streamlit run src/ui/app.py
 ```
 
+Before running the activity prediction test, download and extract UCI-HAR as
+described in the [Dataset](#dataset) section. The dashboard still opens without
+the dataset, but activity replay will be unavailable. To enable Gemini, enter
+your API key in the dashboard sidebar after it opens; device controls and the
+other dashboard features do not require it. The local SQLite database is
+created automatically.
+
 ## Project Status
 
-The first virtual-device dashboard and Gemini command-line assistant are
-available. Activity can be replayed from UCI-HAR data; no hardware or live
-sensor feed is used.
+The virtual-device dashboard and its Gemini assistant are available. Activity
+can be replayed from UCI-HAR data; no hardware or live sensor feed is used.
