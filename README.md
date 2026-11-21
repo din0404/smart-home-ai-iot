@@ -17,13 +17,14 @@ An intelligent smart home automation and personal assistance simulator combining
 - UCI-HAR sample replay with prediction and confirmed activity automation
 - Activity-based modes preserve the door lock state; explicit REST/AWAY modes can lock it
 - SQLite history for predictions and every actual device-state change
+- Gemini chat in Streamlit for home state, activity history, individual device
+  controls, and confirmed mode and door-unlock requests
 
 ### Upcoming
 - Evaluate confidence calibration before considering automatic activity actions
 - Add context-aware decisions using activity and environmental sensor readings
 - Weather API integration
-- Use stored history for context-aware assistant responses
-- Add the assistant to the dashboard
+- Include weather data in context-aware decisions
 
 ## Technology Stack
 
@@ -41,6 +42,7 @@ smart-home-ai-iot/
 ├── src/
 │   ├── ai/
 │   │   ├── agent.py
+│   │   ├── dashboard_agent.py
 │   │   └── run.py
 │   ├── automation/
 │   │   └── home_automation.py
@@ -97,6 +99,17 @@ home modes, sensor rules, and confirmed activity automation, including each
 device's previous and new state. No-op controls are not included. SQLite is
 included with Python, and the database file is ignored by Git. Set
 `SMART_HOME_DB_PATH` to use a different local database path.
+
+## Gemini Dashboard Assistant
+
+The Streamlit sidebar accepts a Gemini API key as password input, or uses
+`GEMINI_API_KEY` from the environment. The key stays in the app session and is
+not written to disk or SQLite. The assistant can read device state and recent
+history, control the living-room light, fan, air conditioner, curtains, and
+simulated temperature and motion sensors, and run the sensor rules. Explicit
+device-control requests take effect immediately and are recorded in **Past
+Actions**. Home-mode changes and door unlock requests require confirmation in
+the dashboard, matching the existing manual controls.
 
 ## Run the Project
 

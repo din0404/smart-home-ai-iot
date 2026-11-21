@@ -1,8 +1,11 @@
+import os
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from google.genai.errors import APIError
 
+from src.ai.dashboard_agent import GeminiDashboardAgent
 from src.automation.home_automation import HomeAutomation
 from src.devices.ac import ACDevice
 from src.devices.curtains import CurtainsDevice
@@ -39,9 +42,47 @@ def initialize_home():
 
 
 def initialize_activity_store():
-    if "activity_store" not in st.session_state:
-        st.session_state.activity_store = ActivityStore()
-    return st.session_state.activity_store
+    activity_store = st.session_state.get("activity_store")
+    if not callable(getattr(activity_store, "has_prediction", None)):
+        activity_store = ActivityStore()
+        st.session_state.activity_store = activity_store
+    return activity_store
+
+
+def connect_gemini(automation, activity_store):
+    api_key = (
+        st.session_state.get("gemini_api_key_input", "").strip()
+        or os.getenv("GEMINI_API_KEY", "").strip()
+    )
+    if not api_key:
+        st.session_state.gemini_connection_error = (
+            "Enter a Gemini API key or set GEMINI_API_KEY in the environment."
+        )
+        return
+
+    st.session_state.gemini_agent = GeminiDashboardAgent(
+        automation,
+        activity_store,
+        api_key,
+    )
+    st.session_state.gemini_api_key_input = ""
+    st.session_state.gemini_connection_error = ""
+    st.session_state.gemini_messages = []
+    st.session_state.pending_gemini_mode = None
+    st.session_state.pending_gemini_unlock = False
+    st.session_state.gemini_connection_notice = (
+        "Configured for this session. The API key is checked on the first message."
+    )
+
+
+def disconnect_gemini():
+    st.session_state.pop("gemini_agent", None)
+    st.session_state.pop("gemini_messages", None)
+    st.session_state.pop("pending_gemini_mode", None)
+    st.session_state.pop("pending_gemini_unlock", None)
+    st.session_state.pop("gemini_connection_error", None)
+    st.session_state.pop("gemini_connection_notice", None)
+    st.session_state.gemini_api_key_input = ""
 
 
 def run_logged_action(
@@ -104,6 +145,79 @@ def cancel_unlock():
     st.session_state.unlock_pending = False
 
 
+def confirm_gemini_mode(home, automation, activity_store):
+    mode = st.session_state.get("pending_gemini_mode")
+    if mode is None:
+        raise ValueError("There is no Gemini mode proposal to confirm.")
+
+    run_logged_action(
+        home,
+        activity_store,
+        "Gemini assistant",
+        f"Set home mode to {mode}",
+        automation.set_mode,
+        (mode,),
+    )
+    st.session_state.gemini_agent.record_mode_result(mode, applied=True)
+    st.session_state.gemini_messages.append(
+        {
+            "role": "assistant",
+            "content": f"Confirmed. The {mode} mode has been applied.",
+        }
+    )
+    st.session_state.pending_gemini_mode = None
+
+
+def cancel_gemini_mode():
+    mode = st.session_state.get("pending_gemini_mode")
+    if mode is None:
+        raise ValueError("There is no Gemini mode proposal to cancel.")
+
+    st.session_state.gemini_agent.record_mode_result(mode, applied=False)
+    st.session_state.gemini_messages.append(
+        {
+            "role": "assistant",
+            "content": f"The {mode} proposal was canceled. No devices changed.",
+        }
+    )
+    st.session_state.pending_gemini_mode = None
+
+
+def confirm_gemini_unlock(home, activity_store):
+    if not st.session_state.get("pending_gemini_unlock", False):
+        raise ValueError("There is no Gemini door unlock request to confirm.")
+
+    run_logged_action(
+        home,
+        activity_store,
+        "Gemini assistant",
+        "Unlock main door",
+        home.devices["main_door_lock"].unlock,
+    )
+    st.session_state.gemini_agent.record_unlock_result(applied=True)
+    st.session_state.gemini_messages.append(
+        {
+            "role": "assistant",
+            "content": "Confirmed. The main door has been unlocked.",
+        }
+    )
+    st.session_state.pending_gemini_unlock = False
+
+
+def cancel_gemini_unlock():
+    if not st.session_state.get("pending_gemini_unlock", False):
+        raise ValueError("There is no Gemini door unlock request to cancel.")
+
+    st.session_state.gemini_agent.record_unlock_result(applied=False)
+    st.session_state.gemini_messages.append(
+        {
+            "role": "assistant",
+            "content": "The unlock request was canceled. The door remains locked.",
+        }
+    )
+    st.session_state.pending_gemini_unlock = False
+
+
 def run_sensor_rules(home, activity_store, automation):
     result = run_logged_action(
         home,
@@ -154,6 +268,38 @@ st.set_page_config(page_title="Smart Home", page_icon="🏠", layout="wide")
 home, automation = initialize_home()
 activity_store = initialize_activity_store()
 devices = home.devices
+
+with st.sidebar:
+    st.subheader("Gemini Assistant")
+    if "gemini_agent" in st.session_state:
+        st.success(f"Configured for {st.session_state.gemini_agent.model}")
+        st.caption(
+            st.session_state.get(
+                "gemini_connection_notice",
+                "The API key is used only for this session.",
+            )
+        )
+        st.button(
+            "Disconnect Gemini",
+            key="disconnect_gemini",
+            on_click=disconnect_gemini,
+        )
+    else:
+        st.text_input(
+            "Gemini API key",
+            type="password",
+            key="gemini_api_key_input",
+            help="Used for this session only; it is not saved to disk or SQLite.",
+        )
+        st.caption("Alternatively, set GEMINI_API_KEY in the environment.")
+        st.button(
+            "Connect Gemini",
+            key="connect_gemini",
+            on_click=connect_gemini,
+            args=(automation, activity_store),
+        )
+        if st.session_state.get("gemini_connection_error"):
+            st.error(st.session_state.gemini_connection_error)
 
 st.title("Smart Home Control Panel")
 st.caption("Virtual device simulation. State is kept for this browser session.")
@@ -566,3 +712,75 @@ if past_actions:
                 st.write(" · ".join(details))
 else:
     st.info("No device changes have been recorded yet.")
+
+st.divider()
+st.subheader("Gemini Assistant")
+gemini_agent = st.session_state.get("gemini_agent")
+if gemini_agent is None:
+    st.info("Connect Gemini from the sidebar to ask about the home and its history.")
+else:
+    for message in st.session_state.get("gemini_messages", []):
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    pending_mode = st.session_state.get("pending_gemini_mode")
+    pending_unlock = st.session_state.get("pending_gemini_unlock", False)
+    if pending_mode:
+        st.warning(
+            f"Gemini proposes the **{pending_mode}** mode. "
+            "No devices change until you confirm."
+        )
+        confirm, cancel = st.columns(2)
+        confirm.button(
+            "Confirm mode",
+            key="confirm_gemini_mode",
+            on_click=confirm_gemini_mode,
+            args=(home, automation, activity_store),
+        )
+        cancel.button(
+            "Cancel proposal",
+            key="cancel_gemini_mode",
+            on_click=cancel_gemini_mode,
+        )
+    if pending_unlock:
+        st.warning(
+            "Gemini requests to unlock the main door. "
+            "The door remains locked until you confirm."
+        )
+        confirm, cancel = st.columns(2)
+        confirm.button(
+            "Confirm door unlock",
+            key="confirm_gemini_unlock",
+            on_click=confirm_gemini_unlock,
+            args=(home, activity_store),
+        )
+        cancel.button(
+            "Cancel door unlock",
+            key="cancel_gemini_unlock",
+            on_click=cancel_gemini_unlock,
+        )
+
+    prompt = st.chat_input(
+        "Ask about or control the home",
+        key="gemini_chat_input",
+        disabled=pending_mode is not None or pending_unlock,
+    )
+    if prompt:
+        st.session_state.gemini_messages.append(
+            {"role": "user", "content": prompt}
+        )
+        try:
+            result = gemini_agent.ask(prompt)
+        except APIError as error:
+            assistant_message = f"Gemini API error: {error}"
+        else:
+            assistant_message = result["text"]
+            if result["pending_mode"]:
+                st.session_state.pending_gemini_mode = result["pending_mode"]
+            if result["pending_unlock"]:
+                st.session_state.pending_gemini_unlock = True
+
+        st.session_state.gemini_messages.append(
+            {"role": "assistant", "content": assistant_message}
+        )
+        st.rerun()
