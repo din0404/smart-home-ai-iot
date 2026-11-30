@@ -99,28 +99,52 @@ included with Python, and the database file is ignored by Git. Set
 `SMART_HOME_DB_PATH` to use a different local database path. The current virtual
 device state is kept in the Streamlit session and resets when that session ends.
 
-## Gemini Dashboard Assistant
+## AI Assistant: Gemini or Ollama
 
-The Streamlit sidebar accepts a Gemini API key as password input, or uses
-`GEMINI_API_KEY` from the environment. The key stays in the app session and is
-not written to disk or SQLite. The assistant can read device state and recent
-history, control the living-room light, fan, air conditioner, curtains, and
-simulated temperature and motion sensors, and run the sensor rules. Explicit
-device-control requests take effect immediately and are recorded in **Past
-Actions**. Home-mode changes and door unlock requests require confirmation in
-the dashboard, matching the existing manual controls. Gemini uses
-`gemini-3.5-flash-lite` by default; set `GEMINI_MODEL` to another model available
-to your API key if needed.
+At the bottom of the dashboard, choose a provider. Gemini uses a key entered
+for the current session or `GEMINI_API_KEY` from the environment; the key is
+not written to disk or SQLite. Gemini uses `gemini-3.5-flash-lite` by default;
+set `GEMINI_MODEL` to another model available to your API key if needed.
 
-For the Seoul test location, Gemini can also retrieve current outdoor
+To run the assistant locally without a Gemini API key, install [Ollama](https://ollama.com/download)
+and download the default model:
+
+```bash
+ollama pull qwen2.5:3b
+```
+
+Keep the Ollama service running while using the dashboard. If it is not already
+running as a service, start it in a separate terminal with:
+
+```bash
+ollama serve
+```
+
+Then select **Ollama (local)** at the bottom of the dashboard and connect. The
+model is about 1.9 GB to download; inference runs on your computer, with
+performance depending on its hardware. The app expects Ollama at
+`http://localhost:11434`; set `OLLAMA_HOST` to change the server URL or
+`OLLAMA_MODEL` to use another locally downloaded model. Do not expose Ollama's
+local API to the public internet.
+
+Both providers can read device state and recent history, control the
+living-room light, fan, air conditioner, curtains, and simulated temperature
+and motion sensors, and run sensor rules. Explicit device-control requests
+take effect immediately and are recorded in **Past Actions**. Home-mode
+changes and door unlock requests require confirmation in the dashboard,
+matching the existing manual controls. Weather and air-quality lookups use
+Open-Meteo and therefore still require an internet connection.
+
+For the Seoul test location, either assistant can retrieve current outdoor
 temperature and air quality (US AQI, PM2.5, and PM10) from Open-Meteo. These
 are model-based current estimates, not readings from the simulated indoor
 sensors. The APIs require an internet connection but no additional API key:
 [Weather Forecast API](https://open-meteo.com/en/docs) and
 [Air Quality API](https://open-meteo.com/en/docs/air-quality-api).
-When the user says they are heading out or going for a run, Gemini proposes the
-`AWAY` mode and offers to check Seoul's weather or air quality. The user can ask
-for those conditions while the mode proposal is still awaiting confirmation.
+When the user says they are heading out or going for a run, the assistant
+proposes the `AWAY` mode and offers to check Seoul's weather or air quality.
+The user can ask for those conditions while the mode proposal is awaiting
+confirmation.
 
 ## Run the Project
 
@@ -148,9 +172,9 @@ python -m streamlit run src/ui/app.py
 Before running the activity prediction test, download and extract UCI-HAR as
 described in the [Dataset](#dataset) section. The dashboard still opens without
 the dataset, but activity replay will be unavailable. To enable Gemini, enter
-your API key in the dashboard sidebar after it opens; device controls and the
-other dashboard features do not require it. The local SQLite database is
-created automatically.
+your API key at the bottom of the dashboard after it opens; device controls
+and the other dashboard features do not require it. The local SQLite database
+is created automatically.
 
 ## Project Status
 

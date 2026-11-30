@@ -6,6 +6,10 @@ import streamlit as st
 from google.genai.errors import APIError
 
 from src.ai.dashboard_agent import GeminiDashboardAgent
+from src.ai.ollama_dashboard_agent import (
+    OllamaConnectionError,
+    OllamaDashboardAgent,
+)
 from src.automation.home_automation import HomeAutomation
 from src.devices.ac import ACDevice
 from src.devices.curtains import CurtainsDevice
@@ -49,39 +53,54 @@ def initialize_activity_store():
     return activity_store
 
 
-def connect_gemini(automation, activity_store):
-    api_key = (
-        st.session_state.get("gemini_api_key_input", "").strip()
-        or os.getenv("GEMINI_API_KEY", "").strip()
-    )
-    if not api_key:
-        st.session_state.gemini_connection_error = (
-            "Enter a Gemini API key or set GEMINI_API_KEY in the environment."
-        )
+def connect_assistant(automation, activity_store):
+    provider = st.session_state.get("assistant_provider", "Gemini")
+    try:
+        if provider == "Ollama (local)":
+            agent = OllamaDashboardAgent(
+                automation,
+                activity_store,
+                model=st.session_state.get(
+                    "ollama_model_input",
+                    os.getenv("OLLAMA_MODEL", "qwen2.5:3b"),
+                ).strip(),
+            )
+            agent.check_connection()
+        else:
+            api_key = (
+                st.session_state.get("gemini_api_key_input", "").strip()
+                or os.getenv("GEMINI_API_KEY", "").strip()
+            )
+            if not api_key:
+                st.session_state.assistant_connection_error = (
+                    "Enter a Gemini API key or set GEMINI_API_KEY in the environment."
+                )
+                return
+            agent = GeminiDashboardAgent(automation, activity_store, api_key)
+    except OllamaConnectionError as error:
+        st.session_state.assistant_connection_error = str(error)
         return
 
-    st.session_state.gemini_agent = GeminiDashboardAgent(
-        automation,
-        activity_store,
-        api_key,
-    )
+    st.session_state.assistant_agent = agent
     st.session_state.gemini_api_key_input = ""
-    st.session_state.gemini_connection_error = ""
+    st.session_state.assistant_connection_error = ""
     st.session_state.gemini_messages = []
     st.session_state.pending_gemini_mode = None
     st.session_state.pending_gemini_unlock = False
-    st.session_state.gemini_connection_notice = (
-        "Configured for this session. The API key is checked on the first message."
+    st.session_state.assistant_connection_notice = (
+        "The API key is used only for this session."
+        if provider == "Gemini"
+        else f"Connected to local Ollama at {agent.host}."
     )
 
 
-def disconnect_gemini():
-    st.session_state.pop("gemini_agent", None)
+def disconnect_assistant():
+    st.session_state.pop("assistant_agent", None)
     st.session_state.pop("gemini_messages", None)
     st.session_state.pop("pending_gemini_mode", None)
     st.session_state.pop("pending_gemini_unlock", None)
-    st.session_state.pop("gemini_connection_error", None)
-    st.session_state.pop("gemini_connection_notice", None)
+    st.session_state.pop("assistant_connection_error", None)
+    st.session_state.pop("assistant_connection_notice", None)
     st.session_state.gemini_api_key_input = ""
 
 
@@ -126,6 +145,13 @@ def render_power_control(device, key, home, activity_store):
     )
 
 
+def render_device_heading(title, icon, disabled=False):
+    icon_markup = f":material/{icon}:"
+    if disabled:
+        icon_markup = f"~~{icon_markup}~~"
+    st.markdown(f"### {icon_markup} {title}")
+
+
 def request_unlock():
     st.session_state.unlock_pending = True
 
@@ -153,12 +179,12 @@ def confirm_gemini_mode(home, automation, activity_store):
     run_logged_action(
         home,
         activity_store,
-        "Gemini assistant",
+        st.session_state.assistant_agent.source,
         f"Set home mode to {mode}",
         automation.set_mode,
         (mode,),
     )
-    st.session_state.gemini_agent.record_mode_result(mode, applied=True)
+    st.session_state.assistant_agent.record_mode_result(mode, applied=True)
     st.session_state.gemini_messages.append(
         {
             "role": "assistant",
@@ -173,7 +199,7 @@ def cancel_gemini_mode():
     if mode is None:
         raise ValueError("There is no Gemini mode proposal to cancel.")
 
-    st.session_state.gemini_agent.record_mode_result(mode, applied=False)
+    st.session_state.assistant_agent.record_mode_result(mode, applied=False)
     st.session_state.gemini_messages.append(
         {
             "role": "assistant",
@@ -190,11 +216,11 @@ def confirm_gemini_unlock(home, activity_store):
     run_logged_action(
         home,
         activity_store,
-        "Gemini assistant",
+        st.session_state.assistant_agent.source,
         "Unlock main door",
         home.devices["main_door_lock"].unlock,
     )
-    st.session_state.gemini_agent.record_unlock_result(applied=True)
+    st.session_state.assistant_agent.record_unlock_result(applied=True)
     st.session_state.gemini_messages.append(
         {
             "role": "assistant",
@@ -208,7 +234,7 @@ def cancel_gemini_unlock():
     if not st.session_state.get("pending_gemini_unlock", False):
         raise ValueError("There is no Gemini door unlock request to cancel.")
 
-    st.session_state.gemini_agent.record_unlock_result(applied=False)
+    st.session_state.assistant_agent.record_unlock_result(applied=False)
     st.session_state.gemini_messages.append(
         {
             "role": "assistant",
@@ -269,38 +295,6 @@ home, automation = initialize_home()
 activity_store = initialize_activity_store()
 devices = home.devices
 
-with st.sidebar:
-    st.subheader("Gemini Assistant")
-    if "gemini_agent" in st.session_state:
-        st.success(f"Configured for {st.session_state.gemini_agent.model}")
-        st.caption(
-            st.session_state.get(
-                "gemini_connection_notice",
-                "The API key is used only for this session.",
-            )
-        )
-        st.button(
-            "Disconnect Gemini",
-            key="disconnect_gemini",
-            on_click=disconnect_gemini,
-        )
-    else:
-        st.text_input(
-            "Gemini API key",
-            type="password",
-            key="gemini_api_key_input",
-            help="Used for this session only; it is not saved to disk or SQLite.",
-        )
-        st.caption("Alternatively, set GEMINI_API_KEY in the environment.")
-        st.button(
-            "Connect Gemini",
-            key="connect_gemini",
-            on_click=connect_gemini,
-            args=(automation, activity_store),
-        )
-        if st.session_state.get("gemini_connection_error"):
-            st.error(st.session_state.gemini_connection_error)
-
 st.title("Smart Home Control Panel")
 st.caption("Virtual device simulation. State is kept for this browser session.")
 
@@ -328,7 +322,8 @@ curtains, door, sensors = st.columns(3)
 
 with light.container(border=True):
     state = devices["living_room_light"].get_state()
-    st.subheader("Living room light")
+    light_icon = "lightbulb" if state["power"] == "ON" else "lightbulb_outline"
+    render_device_heading("Living room light", light_icon)
     st.write(f"Power: **{state['power']}** · Brightness: **{state['brightness']}%**")
     render_power_control(
         devices["living_room_light"], "light", home, activity_store
@@ -379,7 +374,8 @@ with light.container(border=True):
 
 with fan.container(border=True):
     state = devices["living_room_fan"].get_state()
-    st.subheader("Living room fan")
+    fan_icon = "mode_fan" if state["power"] == "ON" else "mode_fan_off"
+    render_device_heading("Living room fan", fan_icon)
     st.write(f"Power: **{state['power']}** · Speed: **{state['speed']}**")
     render_power_control(devices["living_room_fan"], "fan", home, activity_store)
     speed_columns = st.columns(3)
@@ -400,7 +396,16 @@ with fan.container(border=True):
 
 with ac.container(border=True):
     state = devices["living_room_ac"].get_state()
-    st.subheader("Air conditioner")
+    ac_icon = {
+        "COOL": "ac_unit",
+        "HEAT": "sunny",
+        "FAN": "mode_fan",
+    }[state["mode"]]
+    render_device_heading(
+        "Air conditioner",
+        ac_icon,
+        disabled=state["power"] != "ON",
+    )
     st.write(
         f"Power: **{state['power']}** · Mode: **{state['mode']}** · "
         f"Set point: **{state['target_temperature']}°C**"
@@ -451,7 +456,7 @@ with ac.container(border=True):
 
 with curtains.container(border=True):
     state = devices["living_room_curtains"].get_state()
-    st.subheader("Curtains")
+    render_device_heading("Curtains", "curtains")
     st.write(f"Status: **{state['status']}** · Position: **{state['position']}%**")
     position_columns = st.columns(3)
     for column, label, position in zip(
@@ -475,7 +480,8 @@ with curtains.container(border=True):
 
 with door.container(border=True):
     state = devices["main_door_lock"].get_state()
-    st.subheader("Main door")
+    door_icon = "lock" if state["locked"] else "lock_open"
+    render_device_heading("Main door", door_icon)
     st.write(f"Status: **{state['status']}**")
     if state["locked"]:
         st.button(
@@ -510,7 +516,8 @@ with door.container(border=True):
 with sensors.container(border=True):
     sensor = devices["living_room_sensors"]
     state = sensor.get_state()
-    st.subheader("Environment sensors")
+    sensor_icon = "sensors" if state["motion_detected"] else "sensors_off"
+    render_device_heading("Environment sensors", sensor_icon)
     st.metric("Temperature", f"{state['temperature']:.1f}°C")
     st.metric("Humidity", f"{state['humidity']:.0f}%")
     st.metric("Ambient light", f"{state['ambient_light']}%")
@@ -714,11 +721,61 @@ else:
     st.info("No device changes have been recorded yet.")
 
 st.divider()
-st.subheader("Gemini Assistant")
-gemini_agent = st.session_state.get("gemini_agent")
-if gemini_agent is None:
-    st.info("Connect Gemini from the sidebar to ask about the home and its history.")
+st.subheader("AI Assistant")
+assistant_agent = st.session_state.get("assistant_agent")
+if assistant_agent is None:
+    provider = st.selectbox(
+        "AI provider",
+        ("Gemini", "Ollama (local)"),
+        key="assistant_provider",
+    )
+    if provider == "Gemini":
+        st.text_input(
+            "Gemini API key",
+            type="password",
+            key="gemini_api_key_input",
+            help="Used for this session only; it is not saved to disk or SQLite.",
+        )
+        st.caption("Alternatively, set GEMINI_API_KEY in the environment.")
+    else:
+        st.text_input(
+            "Ollama model",
+            value=os.getenv("OLLAMA_MODEL", "qwen2.5:3b"),
+            key="ollama_model_input",
+            help="The model must already be downloaded in Ollama.",
+        )
+        st.caption(
+            "Ollama must be running locally. Install a model with "
+            "`ollama pull qwen2.5:3b`."
+        )
+    st.button(
+        "Connect assistant",
+        key="connect_assistant",
+        on_click=connect_assistant,
+        args=(automation, activity_store),
+    )
+    if st.session_state.get("assistant_connection_error"):
+        st.error(st.session_state.assistant_connection_error)
+    st.info("Connect an AI provider to ask about the home and its history.")
 else:
+    provider_name = (
+        "Ollama (local)"
+        if isinstance(assistant_agent, OllamaDashboardAgent)
+        else "Gemini"
+    )
+    st.success(f"{provider_name} · {assistant_agent.model}")
+    st.caption(
+        st.session_state.get(
+            "assistant_connection_notice",
+            "The assistant is connected for this session.",
+        )
+    )
+    st.button(
+        "Disconnect assistant",
+        key="disconnect_assistant",
+        on_click=disconnect_assistant,
+    )
+
     for message in st.session_state.get("gemini_messages", []):
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
@@ -727,7 +784,7 @@ else:
     pending_unlock = st.session_state.get("pending_gemini_unlock", False)
     if pending_mode:
         st.warning(
-            f"Gemini proposes the **{pending_mode}** mode. "
+            f"The assistant proposes the **{pending_mode}** mode. "
             "No devices change until you confirm."
         )
         confirm, cancel = st.columns(2)
@@ -744,7 +801,7 @@ else:
         )
     if pending_unlock:
         st.warning(
-            "Gemini requests to unlock the main door. "
+            "The assistant requests to unlock the main door. "
             "The door remains locked until you confirm."
         )
         confirm, cancel = st.columns(2)
@@ -770,9 +827,11 @@ else:
             {"role": "user", "content": prompt}
         )
         try:
-            result = gemini_agent.ask(prompt)
+            result = assistant_agent.ask(prompt)
         except APIError as error:
             assistant_message = f"Gemini API error: {error}"
+        except OllamaConnectionError as error:
+            assistant_message = f"Ollama error: {error}"
         else:
             assistant_message = result["text"]
             if result["pending_mode"]:

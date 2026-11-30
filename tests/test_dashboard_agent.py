@@ -264,7 +264,7 @@ class GeminiDashboardAgentTests(unittest.TestCase):
         with (
             patch("src.ai.dashboard_agent.genai.Client", return_value=client),
             patch(
-                "src.ai.dashboard_agent.OpenMeteoClient",
+                "src.ai.dashboard_agent_base.OpenMeteoClient",
                 return_value=weather,
             ),
         ):
@@ -309,7 +309,7 @@ class GeminiDashboardAgentTests(unittest.TestCase):
         with (
             patch("src.ai.dashboard_agent.genai.Client", return_value=client),
             patch(
-                "src.ai.dashboard_agent.OpenMeteoClient",
+                "src.ai.dashboard_agent_base.OpenMeteoClient",
                 return_value=weather,
             ),
         ):
@@ -367,7 +367,7 @@ class GeminiDashboardAgentTests(unittest.TestCase):
         with (
             patch("src.ai.dashboard_agent.genai.Client", return_value=client),
             patch(
-                "src.ai.dashboard_agent.OpenMeteoClient",
+                "src.ai.dashboard_agent_base.OpenMeteoClient",
                 return_value=weather,
             ),
         ):
