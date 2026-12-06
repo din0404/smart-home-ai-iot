@@ -9,7 +9,7 @@ DEFAULT_DB_PATH = PROJECT_ROOT / "smart_home.db"
 
 
 class ActivityStore:
-    """Persists activity predictions and confirmed automation outcomes."""
+    """Persists activity predictions and automation outcomes."""
 
     def __init__(self, db_path=None):
         configured_path = os.getenv("SMART_HOME_DB_PATH")
@@ -88,17 +88,28 @@ class ActivityStore:
             )
             return cursor.lastrowid
 
-    def record_automation(self, prediction_id, applied_mode, success):
+    def record_automation(
+        self,
+        prediction_id,
+        applied_mode,
+        success,
+        confirmed=True,
+    ):
         with sqlite3.connect(self.db_path) as connection:
             cursor = connection.execute(
                 """
                 UPDATE activity_predictions
-                SET automation_confirmed = 1,
+                SET automation_confirmed = ?,
                     applied_mode = ?,
                     automation_success = ?
                 WHERE id = ?
                 """,
-                (applied_mode, int(success), prediction_id),
+                (
+                    int(confirmed),
+                    applied_mode,
+                    int(success),
+                    prediction_id,
+                ),
             )
             if cursor.rowcount != 1:
                 raise ValueError(

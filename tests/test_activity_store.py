@@ -32,6 +32,26 @@ class ActivityStoreTests(unittest.TestCase):
         self.assertEqual(saved["applied_mode"], "RELAX")
         self.assertEqual(saved["automation_success"], 1)
 
+    def test_records_automatic_automation_without_claiming_user_confirmation(self):
+        prediction_id = self.store.record_prediction(
+            sample_index=12,
+            predicted_activity="SITTING",
+            actual_activity="SITTING",
+            confidence=0.95,
+        )
+
+        self.store.record_automation(
+            prediction_id,
+            "RELAX",
+            True,
+            confirmed=False,
+        )
+        saved = self.store.get_recent_predictions()[0]
+
+        self.assertEqual(saved["automation_confirmed"], 0)
+        self.assertEqual(saved["applied_mode"], "RELAX")
+        self.assertEqual(saved["automation_success"], 1)
+
     def test_rejects_unknown_prediction_id(self):
         with self.assertRaises(ValueError):
             self.store.record_automation(999, "RELAX", True)

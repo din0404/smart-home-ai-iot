@@ -13,7 +13,7 @@ An intelligent smart home automation and personal assistance simulator combining
 - Activity prediction testing script
 - Six virtual devices and rule-based home automation
 - Streamlit dashboard to control the virtual devices and test sensor rules
-- UCI-HAR sample replay with prediction and confirmed activity automation
+- Randomized UCI-HAR activity demo with automatic virtual-device updates
 - Activity-based modes preserve the door lock state; explicit REST/AWAY modes can lock it
 - SQLite history for predictions and every actual device-state change
 - Gemini chat in Streamlit for home state, activity history, individual device
@@ -72,10 +72,16 @@ must include `X_test.txt` and `y_test.txt`.
 
 ## Activity Automation Policy
 
-The dashboard replays a selected UCI-HAR test sample and displays the predicted
-activity, its dataset label, and the model confidence. These values are
-informational: devices change only after the user selects **Apply activity
-automation**.
+The dashboard's **Human activity recognition demo** plays randomly ordered
+UCI-HAR test samples at a configurable interval (one second by default),
+without repeating a sample before the run finishes. It applies the predicted
+activity's home automation so the virtual device controls update alongside
+the predictions. It does not change the door lock. Each prediction, dataset
+label, confidence, and automation outcome is saved to **Recent activity
+history**; actual device-state changes are recorded as **Activity demo**
+actions. Set the sample interval from 1 to 60 seconds, pause and resume at the
+current position, or restart with a fresh random order. The demo stops after
+all test samples have played.
 
 The current activity-to-mode mapping is:
 
@@ -85,26 +91,30 @@ The current activity-to-mode mapping is:
 
 Activity-based changes preserve the current door-lock state. Selecting the
 `REST` or `AWAY` home mode directly still locks the door. No automatic
-confidence threshold is defined; the confidence must be evaluated before
-considering unattended actions.
+confidence threshold is applied in this demonstration. It is not intended for
+unattended use with real devices; evaluate confidence calibration and add
+appropriate safeguards before enabling automatic control in a live home.
 
 ## Activity History
 
-Activity predictions and confirmed automation outcomes are stored locally in
-`smart_home.db`. The dashboard displays recent activity predictions and a
-**Past Actions** timeline. It records actual changes from manual controls,
-home modes, sensor rules, and confirmed activity automation, including each
-device's previous and new state. No-op controls are not included. SQLite is
-included with Python, and the database file is ignored by Git. Set
+Activity predictions and automation outcomes from the demo are stored locally
+in `smart_home.db`. The dashboard displays recent predictions and a **Past
+Actions** timeline. It records actual changes from the demo, manual controls,
+home modes, and sensor rules, including each device's previous and new state.
+No-op controls are not included. SQLite is included with Python, and the
+database file is ignored by Git. Set
 `SMART_HOME_DB_PATH` to use a different local database path. The current virtual
 device state is kept in the Streamlit session and resets when that session ends.
 
 ## AI Assistant: Gemini or Ollama
 
-At the bottom of the dashboard, choose a provider. Gemini uses a key entered
-for the current session or `GEMINI_API_KEY` from the environment; the key is
-not written to disk or SQLite. Gemini uses `gemini-3.5-flash-lite` by default;
-set `GEMINI_MODEL` to another model available to your API key if needed.
+Below the device controls, the assistant defaults to **Ollama (local)**
+with `qwen2.5:3b`, so no API key or internet connection is needed for chat.
+Keep Ollama running locally. You can choose Gemini instead, using a key
+entered for the current session or `GEMINI_API_KEY` from the environment; the
+key is not written to disk or SQLite. Gemini uses `gemini-3.5-flash-lite` by
+default; set `GEMINI_MODEL` to another model available to your API key if
+needed.
 
 To run the assistant locally without a Gemini API key, install [Ollama](https://ollama.com/download)
 and download the default model:
@@ -120,7 +130,7 @@ running as a service, start it in a separate terminal with:
 ollama serve
 ```
 
-Then select **Ollama (local)** at the bottom of the dashboard and connect. The
+Then select **Ollama (local)** below the device controls and connect. The
 model is about 1.9 GB to download; inference runs on your computer, with
 performance depending on its hardware. The app expects Ollama at
 `http://localhost:11434`; set `OLLAMA_HOST` to change the server URL or
@@ -172,7 +182,7 @@ python -m streamlit run src/ui/app.py
 Before running the activity prediction test, download and extract UCI-HAR as
 described in the [Dataset](#dataset) section. The dashboard still opens without
 the dataset, but activity replay will be unavailable. To enable Gemini, enter
-your API key at the bottom of the dashboard after it opens; device controls
+your API key in the assistant panel below the device controls; device controls
 and the other dashboard features do not require it. The local SQLite database
 is created automatically.
 

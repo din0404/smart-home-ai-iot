@@ -85,7 +85,7 @@ class OllamaDashboardAgent(DashboardAgentBase):
             cls._tool(
                 "get_recent_activity_predictions",
                 "Get the 10 most recent activity predictions, including "
-                "confidence and confirmation status.",
+                "confidence, user confirmation, and automation outcome.",
             ),
             cls._tool(
                 "get_seoul_weather",

@@ -1,8 +1,10 @@
 import os
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import streamlit as st
+from streamlit_autorefresh import st_autorefresh
 from google.genai.errors import APIError
 
 from src.ai.dashboard_agent import GeminiDashboardAgent
@@ -262,38 +264,97 @@ def load_har_test_data(features_path, labels_path):
     return features, labels
 
 
-def apply_predicted_activity(
+def advance_har_demo(
     home,
     automation,
     activity_store,
-    prediction_id,
-    activity,
-    sample_index,
+    test_features,
+    test_labels,
 ):
-    result = run_logged_action(
+    cursor = st.session_state.har_demo_cursor
+    order = st.session_state.har_demo_order
+    if cursor >= len(order):
+        st.session_state.har_demo_running = False
+        return
+
+    sample_index = order[cursor]
+    result = predict_activity(test_features.iloc[sample_index].to_numpy())
+    actual_activity = ACTIVITIES[int(test_labels.iloc[sample_index, 0])]
+    prediction_id = activity_store.record_prediction(
+        sample_index,
+        result["activity"],
+        actual_activity,
+        result["confidence"],
+    )
+    automation_result = run_logged_action(
         home,
         activity_store,
-        "Activity recognition",
-        f"Apply {activity} automation",
+        "Activity demo",
+        f"Apply {result['activity']} automation",
         automation.apply_activity,
-        (activity,),
-        prediction_id,
+        (result["activity"],),
+        prediction_id=prediction_id,
     )
     activity_store.record_automation(
         prediction_id,
-        result.get("selected_mode"),
-        result["success"],
+        automation_result.get("selected_mode"),
+        automation_result["success"],
+        confirmed=False,
     )
-    st.session_state.har_automation_result = {
+    st.session_state.har_demo_result = {
         "sample_index": sample_index,
-        **result,
+        "activity": result["activity"],
+        "actual_activity": actual_activity,
+        "confidence": result["confidence"],
+        "mode": automation_result.get("selected_mode"),
+        "prediction_id": prediction_id,
     }
+    st.session_state.har_demo_cursor = cursor + 1
+    if st.session_state.har_demo_cursor >= len(order):
+        st.session_state.har_demo_running = False
+
+
+def start_har_demo(sample_count):
+    st.session_state.har_demo_order = np.random.default_rng().permutation(
+        sample_count
+    ).tolist()
+    st.session_state.har_demo_cursor = 0
+    st.session_state.har_demo_last_refresh_count = None
+    st.session_state.har_demo_result = None
+    st.session_state.har_demo_running = True
+
+
+def pause_har_demo():
+    st.session_state.har_demo_running = False
+
+
+def resume_har_demo():
+    st.session_state.har_demo_running = True
 
 
 st.set_page_config(page_title="Smart Home", page_icon="🏠", layout="wide")
 home, automation = initialize_home()
 activity_store = initialize_activity_store()
 devices = home.devices
+st.session_state.setdefault("har_demo_interval", 1)
+if st.session_state.get("har_demo_running", False):
+    refresh_count = st_autorefresh(
+        interval=st.session_state.har_demo_interval * 1000,
+        key="har_demo_autorefresh",
+    )
+    if refresh_count != st.session_state.get("har_demo_last_refresh_count"):
+        st.session_state.har_demo_last_refresh_count = refresh_count
+        demo_features, demo_labels = load_har_test_data(
+            str(HAR_TEST_FEATURES),
+            str(HAR_TEST_LABELS),
+        )
+        advance_har_demo(
+            home,
+            automation,
+            activity_store,
+            demo_features,
+            demo_labels,
+        )
 
 st.title("Smart Home Control Panel")
 st.caption("Virtual device simulation. State is kept for this browser session.")
@@ -578,155 +639,12 @@ with sensors.container(border=True):
             st.info("No sensor rules were triggered.")
 
 st.divider()
-st.subheader("Human activity recognition demo")
-st.caption(
-    "Replay a labeled UCI-HAR test sample through the model. "
-    "The prediction only controls devices after you confirm."
-)
-
-if not HAR_TEST_FEATURES.is_file() or not HAR_TEST_LABELS.is_file():
-    st.warning(
-        "UCI-HAR test files were not found. Extract the dataset to "
-        "`dataset/UCI HAR/` to enable this demo."
-    )
-else:
-    test_features, test_labels = load_har_test_data(
-        str(HAR_TEST_FEATURES),
-        str(HAR_TEST_LABELS),
-    )
-    sample_index = st.number_input(
-        "Test sample index",
-        min_value=0,
-        max_value=len(test_features) - 1,
-        value=0,
-        step=1,
-    )
-    sample_index = int(sample_index)
-
-    if st.button("Predict activity", key="predict_activity"):
-        result = predict_activity(test_features.iloc[sample_index].to_numpy())
-        actual_activity = ACTIVITIES[int(test_labels.iloc[sample_index, 0])]
-        prediction_id = activity_store.record_prediction(
-            sample_index,
-            result["activity"],
-            actual_activity,
-            result["confidence"],
-        )
-        st.session_state.har_prediction = {
-            "id": prediction_id,
-            "sample_index": sample_index,
-            "activity": result["activity"],
-            "confidence": result["confidence"],
-            "actual_activity": actual_activity,
-        }
-        st.session_state.pop("har_automation_result", None)
-
-    prediction = st.session_state.get("har_prediction")
-    if (
-        not isinstance(prediction, dict)
-        or prediction.get("sample_index") != sample_index
-    ):
-        st.info("No saved prediction for this sample. Click Predict activity.")
-    elif not activity_store.has_prediction(prediction.get("id")):
-        st.info(
-            "This prediction is not saved in the history. "
-            "Run Predict activity again before applying it."
-        )
-    else:
-        prediction_columns = st.columns(3)
-        prediction_columns[0].metric("Predicted activity", prediction["activity"])
-        prediction_columns[1].metric(
-            "Dataset label", prediction["actual_activity"]
-        )
-        prediction_columns[2].metric(
-            "Confidence", f"{prediction['confidence']:.1%}"
-        )
-
-        st.button(
-            "Apply activity automation",
-            key="apply_predicted_activity",
-            on_click=apply_predicted_activity,
-            args=(
-                home,
-                automation,
-                activity_store,
-                prediction["id"],
-                prediction["activity"],
-                sample_index,
-            ),
-        )
-
-    automation_result = st.session_state.get("har_automation_result")
-    if automation_result and automation_result["sample_index"] == sample_index:
-        if automation_result["success"]:
-            st.success(
-                f"{automation_result['detected_activity']} applied as "
-                f"{automation_result['selected_mode']} mode."
-            )
-        else:
-            st.warning(automation_result["message"])
-
-st.divider()
-st.subheader("Recent activity history")
-history = activity_store.get_recent_predictions()
-if history:
-    history_frame = pd.DataFrame(history).rename(
-        columns={
-            "id": "ID",
-            "created_at": "Timestamp",
-            "sample_index": "Sample",
-            "predicted_activity": "Predicted activity",
-            "actual_activity": "Dataset label",
-            "confidence": "Confidence",
-            "automation_confirmed": "Confirmed",
-            "applied_mode": "Applied mode",
-            "automation_success": "Automation succeeded",
-        }
-    )
-    history_frame["Confidence"] = history_frame["Confidence"].map(
-        lambda value: f"{value:.1%}"
-    )
-    history_frame["Confirmed"] = history_frame["Confirmed"].map(
-        {0: "No", 1: "Yes"}
-    )
-    history_frame["Automation succeeded"] = history_frame[
-        "Automation succeeded"
-    ].map({0: "No", 1: "Yes"})
-    st.dataframe(history_frame, hide_index=True, width="stretch")
-else:
-    st.info("No activity predictions have been saved yet.")
-
-st.divider()
-st.subheader("Past Actions")
-past_actions = activity_store.get_recent_actions()
-if past_actions:
-    for action in past_actions:
-        title = (
-            f"{action['created_at']} · {action['source']} · "
-            f"{action['description']}"
-        )
-        with st.expander(title, key=f"past_action_{action['id']}"):
-            for change in action["device_changes"]:
-                st.markdown(f"**{change['device_id']}**")
-                before = change["before"]
-                after = change["after"]
-                details = [
-                    f"{field.replace('_', ' ').title()}: "
-                    f"{before.get(field, '—')} → {value}"
-                    for field, value in after.items()
-                    if before.get(field) != value
-                ]
-                st.write(" · ".join(details))
-else:
-    st.info("No device changes have been recorded yet.")
-
-st.divider()
 st.subheader("AI Assistant")
 assistant_agent = st.session_state.get("assistant_agent")
 if assistant_agent is None:
     provider = st.selectbox(
         "AI provider",
-        ("Gemini", "Ollama (local)"),
+        ("Ollama (local)", "Gemini"),
         key="assistant_provider",
     )
     if provider == "Gemini":
@@ -817,11 +735,12 @@ else:
             on_click=cancel_gemini_unlock,
         )
 
-    prompt = st.chat_input(
-        "Ask about or control the home",
-        key="gemini_chat_input",
-        disabled=pending_unlock,
-    )
+    with st.container():
+        prompt = st.chat_input(
+            "Ask about or control the home",
+            key="gemini_chat_input",
+            disabled=pending_unlock,
+        )
     if prompt:
         st.session_state.gemini_messages.append(
             {"role": "user", "content": prompt}
@@ -843,3 +762,141 @@ else:
             {"role": "assistant", "content": assistant_message}
         )
         st.rerun()
+
+st.divider()
+st.subheader("Human activity recognition demo")
+st.caption(
+    "Replay UCI-HAR test samples in random order and see how predicted "
+    "activities change the virtual home."
+)
+
+if not HAR_TEST_FEATURES.is_file() or not HAR_TEST_LABELS.is_file():
+    st.warning(
+        "UCI-HAR test files were not found. Extract the dataset to "
+        "`dataset/UCI HAR/` to enable this demo."
+    )
+else:
+    test_features, test_labels = load_har_test_data(
+        str(HAR_TEST_FEATURES),
+        str(HAR_TEST_LABELS),
+    )
+    control_columns = st.columns([1, 1, 1, 1])
+    control_columns[0].number_input(
+        "Interval (seconds)",
+        min_value=1,
+        max_value=60,
+        step=1,
+        key="har_demo_interval",
+    )
+    demo_order = st.session_state.get("har_demo_order", [])
+    demo_cursor = st.session_state.get("har_demo_cursor", 0)
+    demo_started = bool(demo_order)
+    demo_finished = demo_started and demo_cursor >= len(demo_order)
+    demo_running = st.session_state.get("har_demo_running", False)
+
+    if not demo_started:
+        control_columns[1].button(
+            "Start demo",
+            key="start_har_demo",
+            on_click=start_har_demo,
+            args=(len(test_features),),
+        )
+    elif demo_running:
+        control_columns[1].button(
+            "Pause",
+            key="pause_har_demo",
+            on_click=pause_har_demo,
+        )
+        control_columns[2].button(
+            "Restart",
+            key="restart_har_demo",
+            on_click=start_har_demo,
+            args=(len(test_features),),
+        )
+    elif demo_finished:
+        st.success("Demo complete: all samples were played without repetition.")
+        control_columns[1].button(
+            "Restart",
+            key="restart_har_demo",
+            on_click=start_har_demo,
+            args=(len(test_features),),
+        )
+    else:
+        st.info(f"Demo paused at sample {demo_cursor} of {len(demo_order)}.")
+        control_columns[1].button(
+            "Resume",
+            key="resume_har_demo",
+            on_click=resume_har_demo,
+        )
+        control_columns[2].button(
+            "Restart",
+            key="restart_har_demo",
+            on_click=start_har_demo,
+            args=(len(test_features),),
+        )
+
+    demo_result = st.session_state.get("har_demo_result")
+    if demo_result:
+        st.caption(
+            f"Sample {demo_cursor} of {len(demo_order)} "
+            "(random order, no repeats)"
+        )
+        demo_columns = st.columns(4)
+        demo_columns[0].metric("Predicted activity", demo_result["activity"])
+        demo_columns[1].metric("Dataset label", demo_result["actual_activity"])
+        demo_columns[2].metric("Confidence", f"{demo_result['confidence']:.1%}")
+        demo_columns[3].metric("Selected mode", demo_result["mode"] or "—")
+
+st.divider()
+st.subheader("Recent activity history")
+history = activity_store.get_recent_predictions()
+if history:
+    history_frame = pd.DataFrame(history).rename(
+        columns={
+            "id": "ID",
+            "created_at": "Timestamp",
+            "sample_index": "Sample",
+            "predicted_activity": "Predicted activity",
+            "actual_activity": "Dataset label",
+            "confidence": "Confidence",
+            "automation_confirmed": "User confirmed",
+            "applied_mode": "Applied mode",
+            "automation_success": "Automation succeeded",
+        }
+    )
+    history_frame["Confidence"] = history_frame["Confidence"].map(
+        lambda value: f"{value:.1%}"
+    )
+    history_frame["User confirmed"] = history_frame["User confirmed"].map(
+        {0: "No", 1: "Yes"}
+    )
+    history_frame["Automation succeeded"] = history_frame[
+        "Automation succeeded"
+    ].map({0: "No", 1: "Yes"})
+    st.dataframe(history_frame, hide_index=True, width="stretch")
+else:
+    st.info("Start the activity demo to populate this history.")
+
+st.divider()
+st.subheader("Past Actions")
+past_actions = activity_store.get_recent_actions()
+if past_actions:
+    for action in past_actions:
+        title = (
+            f"{action['created_at']} · {action['source']} · "
+            f"{action['description']}"
+        )
+        with st.expander(title, key=f"past_action_{action['id']}"):
+            for change in action["device_changes"]:
+                st.markdown(f"**{change['device_id']}**")
+                before = change["before"]
+                after = change["after"]
+                details = [
+                    f"{field.replace('_', ' ').title()}: "
+                    f"{before.get(field, '—')} → {value}"
+                    for field, value in after.items()
+                    if before.get(field) != value
+                ]
+                st.write(" · ".join(details))
+else:
+    st.info("No device changes have been recorded yet.")

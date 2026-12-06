@@ -63,7 +63,8 @@ class GeminiDashboardAgent(DashboardAgentBase):
                                 name="get_recent_activity_predictions",
                                 description=(
                                     "Get the 10 most recent activity predictions, "
-                                    "including confidence and confirmation status."
+                                    "including confidence, user confirmation, "
+                                    "and automation outcome."
                                 ),
                                 parameters=types.Schema(
                                     type=types.Type.OBJECT,
