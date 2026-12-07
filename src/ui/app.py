@@ -4,8 +4,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import streamlit as st
-from streamlit_autorefresh import st_autorefresh
 from google.genai.errors import APIError
+from streamlit_autorefresh import st_autorefresh
 
 from src.ai.dashboard_agent import GeminiDashboardAgent
 from src.ai.ollama_dashboard_agent import (
@@ -26,6 +26,118 @@ from src.virtual_iot import VirtualSmartHome
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 HAR_TEST_FEATURES = PROJECT_ROOT / "dataset" / "UCI HAR" / "test" / "X_test.txt"
 HAR_TEST_LABELS = PROJECT_ROOT / "dataset" / "UCI HAR" / "test" / "y_test.txt"
+
+
+def get_light_icon_html(state):
+    if state["power"] != "ON" or state["brightness"] == 0:
+        return '<span style="font-size: 1.5rem;">⚫</span>'
+
+    brightness = state["brightness"]
+    if brightness <= 30:
+        level_icon = "🕯️"
+        base_filter = "brightness(0.85)"
+    elif brightness <= 75:
+        level_icon = "💡"
+        base_filter = "brightness(1.0)"
+    else:
+        level_icon = "🔆"
+        base_filter = "brightness(1.15) drop-shadow(0 0 6px rgba(255, 220, 120, 0.75))"
+
+    color = str(state.get("color", "NEUTRAL")).upper()
+    color_filter = {
+        "WARM": "sepia(1) saturate(4.5) hue-rotate(-10deg)",
+        "NEUTRAL": "grayscale(1) brightness(1.6) contrast(1.15)",
+        "COOL": "sepia(1) saturate(6.5) brightness(0.85) contrast(1.25) hue-rotate(200deg)",
+        "COLD": "sepia(1) saturate(6.5) brightness(0.85) contrast(1.25) hue-rotate(200deg)",
+    }.get(color, "grayscale(1) brightness(1.6) contrast(1.15)")
+
+    combined_filter = f"{base_filter} {color_filter}".strip()
+    return (
+        f'<span style="display: inline-block; font-size: 1.5rem; '
+        f'filter: {combined_filter}; transition: filter 0.2s ease;">'
+        f"{level_icon}</span>"
+    )
+
+
+def get_fan_icon(state):
+    if state["power"] != "ON":
+        return "⏸️"
+
+    speed = str(state.get("speed", "MEDIUM")).upper()
+    return {
+        "LOW": "🍃",
+        "MEDIUM": "💨",
+        "HIGH": "🌪️",
+    }.get(speed, "💨")
+
+
+def get_ac_icon(state):
+    if state["power"] != "ON":
+        return "💤"
+
+    mode = str(state.get("mode", "COOL")).upper()
+    return {
+        "COOL": "❄️",
+        "HEAT": "🔥",
+        "FAN": "🌀",
+    }.get(mode, "❄️")
+
+
+def get_curtains_icon(state):
+    position = state.get("position", 0)
+    if position <= 10:
+        return "🌑"
+    if position < 90:
+        return "🌗"
+    return "🌕"
+
+
+def get_door_icon(state):
+    return "🔒" if state.get("locked", True) else "🔓"
+
+
+def get_temperature_icon(temp_c):
+    if temp_c < 16:
+        return "🧊"
+    if temp_c <= 25:
+        return "🌡️"
+    if temp_c <= 30:
+        return "☀️"
+    return "🔥"
+
+
+def get_motion_icon(motion_detected):
+    return "🚨" if motion_detected else "🧘"
+
+
+def render_selectable_button(
+    container,
+    label,
+    key,
+    active,
+    on_click,
+    args=(),
+    **button_kwargs,
+):
+    if active:
+        st.markdown(
+            f"""
+            <style>
+            .st-key-{key} button {{
+                border: 2px solid #3B82F6 !important;
+                box-shadow: 0 0 10px rgba(59, 130, 246, 0.65), 0 0 20px rgba(59, 130, 246, 0.35) !important;
+            }}
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+    container.button(
+        label,
+        key=key,
+        on_click=on_click,
+        args=args,
+        **button_kwargs,
+    )
 
 
 def initialize_home():
@@ -129,13 +241,15 @@ def run_logged_action(
 
 
 def render_power_control(device, key, home, activity_store):
-    is_on = device.get_state()["power"] == "ON"
+    state = device.get_state()
+    is_on = state["power"] == "ON"
     label = "Turn off" if is_on else "Turn on"
     action = device.turn_off if is_on else device.turn_on
-    st.button(
+    render_selectable_button(
+        st,
         label,
         key=f"{key}_power",
-        width="stretch",
+        active=is_on,
         on_click=run_logged_action,
         args=(
             home,
@@ -144,6 +258,7 @@ def render_power_control(device, key, home, activity_store):
             f"{label} {device.device_name}",
             action,
         ),
+        width="stretch",
     )
 
 
@@ -359,13 +474,16 @@ if st.session_state.get("har_demo_running", False):
 st.title("Smart Home Control Panel")
 st.caption("Virtual device simulation. State is kept for this browser session.")
 
+current_mode = getattr(automation, "current_mode", None)
+
 st.subheader("Home modes")
 mode_columns = st.columns(4)
 for column, mode in zip(mode_columns, HomeAutomation.VALID_MODES):
-    column.button(
+    render_selectable_button(
+        column,
         mode,
         key=f"mode_{mode}",
-        width="stretch",
+        active=(current_mode == mode),
         on_click=run_logged_action,
         args=(
             home,
@@ -375,6 +493,7 @@ for column, mode in zip(mode_columns, HomeAutomation.VALID_MODES):
             automation.set_mode,
             (mode,),
         ),
+        width="stretch",
     )
 
 st.divider()
@@ -383,8 +502,10 @@ curtains, door, sensors = st.columns(3)
 
 with light.container(border=True):
     state = devices["living_room_light"].get_state()
-    light_icon = "lightbulb" if state["power"] == "ON" else "lightbulb_outline"
-    render_device_heading("Living room light", light_icon)
+    st.markdown(
+        f"### {get_light_icon_html(state)} Living room light",
+        unsafe_allow_html=True,
+    )
     st.write(f"Power: **{state['power']}** · Brightness: **{state['brightness']}%**")
     render_power_control(
         devices["living_room_light"], "light", home, activity_store
@@ -419,9 +540,14 @@ with light.container(border=True):
     st.write(f"Color: **{state['color']}**")
     color_columns = st.columns(3)
     for column, color in zip(color_columns, ("WARM", "NEUTRAL", "COOL")):
-        column.button(
+        render_selectable_button(
+            column,
             color.title(),
             key=f"light_color_{color}",
+            active=(
+                state["power"] == "ON"
+                and str(state.get("color", "")).upper() == color
+            ),
             on_click=run_logged_action,
             args=(
                 home,
@@ -435,15 +561,19 @@ with light.container(border=True):
 
 with fan.container(border=True):
     state = devices["living_room_fan"].get_state()
-    fan_icon = "mode_fan" if state["power"] == "ON" else "mode_fan_off"
-    render_device_heading("Living room fan", fan_icon)
+    st.subheader(f"{get_fan_icon(state)} Living room fan")
     st.write(f"Power: **{state['power']}** · Speed: **{state['speed']}**")
     render_power_control(devices["living_room_fan"], "fan", home, activity_store)
     speed_columns = st.columns(3)
     for column, speed in zip(speed_columns, ("LOW", "MEDIUM", "HIGH")):
-        column.button(
+        render_selectable_button(
+            column,
             speed.title(),
             key=f"fan_speed_{speed}",
+            active=(
+                state["power"] == "ON"
+                and str(state.get("speed", "")).upper() == speed
+            ),
             on_click=run_logged_action,
             args=(
                 home,
@@ -457,16 +587,7 @@ with fan.container(border=True):
 
 with ac.container(border=True):
     state = devices["living_room_ac"].get_state()
-    ac_icon = {
-        "COOL": "ac_unit",
-        "HEAT": "sunny",
-        "FAN": "mode_fan",
-    }[state["mode"]]
-    render_device_heading(
-        "Air conditioner",
-        ac_icon,
-        disabled=state["power"] != "ON",
-    )
+    st.subheader(f"{get_ac_icon(state)} Air conditioner")
     st.write(
         f"Power: **{state['power']}** · Mode: **{state['mode']}** · "
         f"Set point: **{state['target_temperature']}°C**"
@@ -501,9 +622,14 @@ with ac.container(border=True):
     )
     mode_columns = st.columns(3)
     for column, mode in zip(mode_columns, ("COOL", "HEAT", "FAN")):
-        column.button(
+        render_selectable_button(
+            column,
             mode.title(),
             key=f"ac_mode_{mode}",
+            active=(
+                state["power"] == "ON"
+                and str(state.get("mode", "")).upper() == mode
+            ),
             on_click=run_logged_action,
             args=(
                 home,
@@ -517,7 +643,7 @@ with ac.container(border=True):
 
 with curtains.container(border=True):
     state = devices["living_room_curtains"].get_state()
-    render_device_heading("Curtains", "curtains")
+    st.subheader(f"{get_curtains_icon(state)} Curtains")
     st.write(f"Status: **{state['status']}** · Position: **{state['position']}%**")
     position_columns = st.columns(3)
     for column, label, position in zip(
@@ -525,9 +651,11 @@ with curtains.container(border=True):
         ("Close", "Half", "Open"),
         (0, 50, 100),
     ):
-        column.button(
+        render_selectable_button(
+            column,
             label,
             key=f"curtains_{position}",
+            active=(state.get("position") == position),
             on_click=run_logged_action,
             args=(
                 home,
@@ -541,8 +669,7 @@ with curtains.container(border=True):
 
 with door.container(border=True):
     state = devices["main_door_lock"].get_state()
-    door_icon = "lock" if state["locked"] else "lock_open"
-    render_device_heading("Main door", door_icon)
+    st.subheader(f"{get_door_icon(state)} Main door")
     st.write(f"Status: **{state['status']}**")
     if state["locked"]:
         st.button(
@@ -577,12 +704,15 @@ with door.container(border=True):
 with sensors.container(border=True):
     sensor = devices["living_room_sensors"]
     state = sensor.get_state()
-    sensor_icon = "sensors" if state["motion_detected"] else "sensors_off"
-    render_device_heading("Environment sensors", sensor_icon)
-    st.metric("Temperature", f"{state['temperature']:.1f}°C")
-    st.metric("Humidity", f"{state['humidity']:.0f}%")
-    st.metric("Ambient light", f"{state['ambient_light']}%")
-    st.write(f"Motion: **{'Detected' if state['motion_detected'] else 'None'}**")
+    temp_icon = get_temperature_icon(state["temperature"])
+    motion_icon = get_motion_icon(state["motion_detected"])
+    st.subheader(f"{motion_icon} Environment sensors")
+    st.metric("Temperature", f"{temp_icon} {state['temperature']:.1f}°C")
+    st.metric("Humidity", f"💧 {state['humidity']:.0f}%")
+    st.metric("Ambient light", f"🌤️ {state['ambient_light']}%")
+    st.write(
+        f"Motion: {motion_icon} **{'Detected' if state['motion_detected'] else 'None'}**"
+    )
 
     temperature_columns = st.columns(2)
     temperature_columns[0].button(
@@ -613,9 +743,11 @@ with sensors.container(border=True):
     )
 
     sensor_columns = st.columns(2)
-    sensor_columns[0].button(
+    render_selectable_button(
+        sensor_columns[0],
         "Toggle motion",
         key="sensor_motion",
+        active=bool(state["motion_detected"]),
         on_click=run_logged_action,
         args=(
             home,
