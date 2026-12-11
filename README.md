@@ -13,10 +13,10 @@ An intelligent smart home automation and personal assistance simulator combining
 - Activity prediction testing script
 - Six virtual devices and rule-based home automation
 - Streamlit dashboard to control the virtual devices and test sensor rules
-- Randomized UCI-HAR activity demo with automatic virtual-device updates
+- Repeatable UCI-HAR activity demo with automatic virtual-device updates
 - Activity-based modes preserve the door lock state; explicit REST/AWAY modes can lock it
 - SQLite history for predictions and every actual device-state change
-- Gemini chat in Streamlit for home state, activity history, individual device
+- Gemini and Ollama chat for home state, activity history, individual device
   controls, and confirmed mode and door-unlock requests
 - Open-Meteo current weather and air-quality information for Seoul
 
@@ -72,28 +72,46 @@ must include `X_test.txt` and `y_test.txt`.
 
 ## Activity Automation Policy
 
-The dashboard's **Human activity recognition demo** plays randomly ordered
-UCI-HAR test samples at a configurable interval (one second by default),
-without repeating a sample before the run finishes. It applies the predicted
-activity's home automation so the virtual device controls update alongside
-the predictions. It does not change the door lock. Each prediction, dataset
-label, confidence, and automation outcome is saved to **Recent activity
-history**; actual device-state changes are recorded as **Activity demo**
-actions. Set the sample interval from 1 to 60 seconds, pause and resume at the
-current position, or restart with a fresh random order. The demo stops after
-all test samples have played.
+The dashboard's **Human activity recognition demo** replays a fixed sequence
+of UCI-HAR samples at a configurable interval (one second by default). The
+sequence repeats selected samples to hold each activity for several steps and
+always follows the same order: `WALKING` ×4, `SITTING` ×5, `LAYING` ×7,
+`SITTING` ×2, `STANDING` ×3, then `WALKING_DOWNSTAIRS` ×7. A home mode is
+applied after three consecutive matching predictions. Sustained
+`WALKING_DOWNSTAIRS` pauses the demo and asks for confirmation before setting
+`AWAY`, turning off devices, and locking the door. If declined, the demo
+continues without repeating the prompt during that same activity streak. Each
+prediction, dataset label, confidence, and automation outcome is saved to
+**Recent activity history**; actual device-state changes are recorded as
+**Activity demo** actions. Set the sample interval from 1 to 60 seconds, pause
+and resume at the current position, or restart the scripted sequence. The demo
+stops after all scripted samples have played. Recent activity history and
+**Past Actions** are collapsed by default and can be expanded when needed.
+
+If the demo is running when an action needs approval, it pauses at its current
+position and resumes after the action is confirmed or canceled. This includes
+the demo's `AWAY` prompt, assistant mode changes, and door-unlock requests. A
+demo that was already paused stays paused.
+
+After every four consecutive `SITTING` or `LAYING` predictions, the **AI
+Assistant** section shows a sedentary reminder with an **OK** button to dismiss
+it, and saves it for the assistant to review. The count combines both
+activities, resets after a non-sedentary prediction, and repeats at eight,
+twelve, and so on. This reminder currently applies to the scripted demo, not
+to live sensor data.
 
 The current activity-to-mode mapping is:
 
-- Walking, walking upstairs/downstairs, and standing → `ACTIVE`
+- Walking, walking upstairs, and standing → `ACTIVE`
+- Sustained walking downstairs → asks for confirmation before `AWAY`
 - Sitting → `RELAX`
 - Laying → `REST`
 
-Activity-based changes preserve the current door-lock state. Selecting the
-`REST` or `AWAY` home mode directly still locks the door. No automatic
-confidence threshold is applied in this demonstration. It is not intended for
-unattended use with real devices; evaluate confidence calibration and add
-appropriate safeguards before enabling automatic control in a live home.
+Activity-based `ACTIVE`, `RELAX`, and `REST` changes preserve the current
+door-lock state. Confirming an `AWAY` mode locks it. No confidence threshold is
+applied in this demonstration. It is not intended for unattended use with real
+devices; evaluate confidence calibration and add appropriate safeguards before
+enabling automatic control in a live home.
 
 ## Activity History
 
@@ -141,9 +159,12 @@ Both providers can read device state and recent history, control the
 living-room light, fan, air conditioner, curtains, and simulated temperature
 and motion sensors, and run sensor rules. Explicit device-control requests
 take effect immediately and are recorded in **Past Actions**. Home-mode
-changes and door unlock requests require confirmation in the dashboard,
-matching the existing manual controls. Weather and air-quality lookups use
-Open-Meteo and therefore still require an internet connection.
+changes and door unlock requests require confirmation in the dashboard.
+Weather and air-quality lookups require an internet connection.
+
+The assistant can query activity predictions for a Seoul-local date range,
+review recent sedentary reminders, and retrieve the current time in
+`Asia/Seoul`.
 
 For the Seoul test location, either assistant can retrieve current outdoor
 temperature and air quality (US AQI, PM2.5, and PM10) from Open-Meteo. These

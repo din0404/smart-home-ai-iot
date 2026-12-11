@@ -48,7 +48,10 @@ class OllamaDashboardAgent(DashboardAgentBase):
                     "application confirms it. Weather tools report outdoor "
                     "estimates for Seoul from Open-Meteo, not indoor sensor "
                     "readings. If weather or air-quality tools fail, say the "
-                    "current data could not be retrieved instead of guessing."
+                    "current data could not be retrieved instead of guessing. "
+                    "Use activity tools for questions about activity history "
+                    "and sedentary reminders; use get_current_time for the "
+                    "current Seoul date and time. "
                 ),
             }
         ]
@@ -81,11 +84,30 @@ class OllamaDashboardAgent(DashboardAgentBase):
 
         return [
             cls._tool("get_home_state", "Get the current state of all home devices."),
+            cls._tool(
+                "get_current_time",
+                "Get the current date and local time in Seoul, South Korea.",
+            ),
             cls._tool("get_recent_actions", "Get the 10 most recent device changes."),
             cls._tool(
                 "get_recent_activity_predictions",
                 "Get the 10 most recent activity predictions, including "
                 "confidence, user confirmation, and automation outcome.",
+            ),
+            cls._tool(
+                "get_activity_history",
+                "Get activity predictions within an inclusive date range in "
+                "Seoul local time.",
+                {
+                    "start_date": string(),
+                    "end_date": string(),
+                },
+                ["start_date", "end_date"],
+            ),
+            cls._tool(
+                "get_recent_sedentary_reminders",
+                "Get the 10 most recent reminders triggered after four or more "
+                "consecutive sedentary activity samples.",
             ),
             cls._tool(
                 "get_seoul_weather",

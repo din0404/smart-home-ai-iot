@@ -37,6 +37,9 @@ class GeminiDashboardAgent(DashboardAgentBase):
                     "not the simulated indoor sensors, and mention Open-Meteo "
                     "as the source. If those tools fail, say current data could "
                     "not be retrieved instead of guessing. "
+                    "Use activity tools for questions about activity history "
+                    "and sedentary reminders; use get_current_time for the "
+                    "current Seoul date and time. "
                     "Never claim a mode or door unlock was applied unless the "
                     "application confirms it."
                 ),
@@ -50,6 +53,10 @@ class GeminiDashboardAgent(DashboardAgentBase):
                                     type=types.Type.OBJECT,
                                     properties={},
                                 ),
+                            ),
+                            self._tool(
+                                "get_current_time",
+                                "Get the current date and local time in Seoul, South Korea.",
                             ),
                             types.FunctionDeclaration(
                                 name="get_recent_actions",
@@ -70,6 +77,28 @@ class GeminiDashboardAgent(DashboardAgentBase):
                                     type=types.Type.OBJECT,
                                     properties={},
                                 ),
+                            ),
+                            self._tool(
+                                "get_activity_history",
+                                "Get activity predictions within an inclusive "
+                                "date range in Seoul local time.",
+                                {
+                                    "start_date": types.Schema(
+                                        type=types.Type.STRING,
+                                        description="Inclusive start date in YYYY-MM-DD format.",
+                                    ),
+                                    "end_date": types.Schema(
+                                        type=types.Type.STRING,
+                                        description="Inclusive end date in YYYY-MM-DD format.",
+                                    ),
+                                },
+                                ["start_date", "end_date"],
+                            ),
+                            self._tool(
+                                "get_recent_sedentary_reminders",
+                                "Get the 10 most recent reminders triggered "
+                                "after four or more consecutive sedentary "
+                                "activity samples.",
                             ),
                             self._tool(
                                 "get_seoul_weather",
@@ -252,7 +281,7 @@ class GeminiDashboardAgent(DashboardAgentBase):
                         function_call.name,
                         function_call.args,
                     )
-                except (OpenMeteoError, ValueError) as error:
+                except (OpenMeteoError, ValueError, KeyError) as error:
                     result = {"error": str(error)}
                 function_responses.append(
                     types.Part.from_function_response(

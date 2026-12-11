@@ -1,7 +1,7 @@
+import html
 import os
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import streamlit as st
 from google.genai.errors import APIError
@@ -19,6 +19,15 @@ from src.devices.door_lock import DoorLockDevice
 from src.devices.fan import FanDevice
 from src.devices.lighting import LightingDevice
 from src.devices.sensors import SensorDevice
+from src.demo.activity_demo import (
+    SEDENTARY_REMINDER_INTERVAL,
+    STREAK_THRESHOLD,
+    compute_activity_streak,
+    compute_sedentary_streak,
+    get_demo_action,
+    get_scripted_sample_indices,
+    should_send_sedentary_reminder,
+)
 from src.storage.activity_store import ActivityStore
 from src.utils.predict_activity import ACTIVITIES, predict_activity
 from src.virtual_iot import VirtualSmartHome
@@ -140,6 +149,71 @@ def render_selectable_button(
     )
 
 
+def render_activity_overlay():
+    recent_activities = st.session_state.get("har_demo_recent_activities", [])
+    demo_result = st.session_state.get("har_demo_result")
+    last_activity = recent_activities[-2] if len(recent_activities) > 1 else "—"
+    current_activity = (
+        demo_result["activity"] if demo_result else "Waiting for demo"
+    )
+    st.markdown(
+        f"""
+        <style>
+        .st-key-har_activity_overlay {{
+            position: fixed;
+            top: 5rem;
+            right: 1.25rem;
+            z-index: 999;
+            width: min(280px, calc(100vw - 2rem));
+            height: auto !important;
+            min-height: 0 !important;
+            flex: 0 0 auto !important;
+            align-self: flex-start;
+            justify-content: flex-start !important;
+            padding: 0.75rem 1rem 2rem;
+            border: 1px solid rgba(128, 128, 128, 0.35);
+            border-radius: 0.75rem;
+            background: var(--secondary-background-color, #1f2937);
+            color: var(--text-color, #ffffff);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+            pointer-events: none;
+        }}
+        .st-key-har_activity_overlay [data-testid="stVerticalBlock"] {{
+            height: auto !important;
+            min-height: 0 !important;
+            justify-content: flex-start !important;
+            gap: 0 !important;
+        }}
+        .st-key-har_activity_overlay [data-testid="stMarkdownContainer"] p {{
+            margin: 0;
+            line-height: 1.45;
+        }}
+        .har-activity-overlay-label {{
+            color: rgba(128, 128, 128, 0.95);
+            font-size: 0.85rem;
+        }}
+        @media (max-width: 640px) {{
+            .st-key-har_activity_overlay {{
+                top: 4.5rem;
+                right: 0.5rem;
+                width: min(240px, calc(100vw - 1rem));
+            }}
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.container(key="har_activity_overlay"):
+        st.markdown(
+            "<span class='har-activity-overlay-label'>Last activity</span>"
+            f"<br><strong>{html.escape(str(last_activity))}</strong>"
+            "<br><br>"
+            "<span class='har-activity-overlay-label'>Current activity</span>"
+            f"<br><strong>{html.escape(str(current_activity))}</strong>",
+            unsafe_allow_html=True,
+        )
+
+
 def initialize_home():
     if "home" not in st.session_state:
         home = VirtualSmartHome()
@@ -208,16 +282,6 @@ def connect_assistant(automation, activity_store):
     )
 
 
-def disconnect_assistant():
-    st.session_state.pop("assistant_agent", None)
-    st.session_state.pop("gemini_messages", None)
-    st.session_state.pop("pending_gemini_mode", None)
-    st.session_state.pop("pending_gemini_unlock", None)
-    st.session_state.pop("assistant_connection_error", None)
-    st.session_state.pop("assistant_connection_notice", None)
-    st.session_state.gemini_api_key_input = ""
-
-
 def run_logged_action(
     home,
     activity_store,
@@ -237,6 +301,19 @@ def run_logged_action(
         current_state,
         prediction_id,
     )
+    return result
+
+
+def run_logged_home_mode(home, activity_store, automation, mode):
+    result = run_logged_action(
+        home,
+        activity_store,
+        "Home mode",
+        f"Set home mode to {mode}",
+        automation.set_mode,
+        (mode,),
+    )
+    st.session_state.current_home_mode = mode
     return result
 
 
@@ -271,6 +348,7 @@ def render_device_heading(title, icon, disabled=False):
 
 def request_unlock():
     st.session_state.unlock_pending = True
+    pause_har_demo_for_approval()
 
 
 def confirm_unlock(home, activity_store, device):
@@ -282,10 +360,12 @@ def confirm_unlock(home, activity_store, device):
         device.unlock,
     )
     st.session_state.unlock_pending = False
+    resume_har_demo_after_approval()
 
 
 def cancel_unlock():
     st.session_state.unlock_pending = False
+    resume_har_demo_after_approval()
 
 
 def confirm_gemini_mode(home, automation, activity_store):
@@ -301,6 +381,7 @@ def confirm_gemini_mode(home, automation, activity_store):
         automation.set_mode,
         (mode,),
     )
+    st.session_state.current_home_mode = mode
     st.session_state.assistant_agent.record_mode_result(mode, applied=True)
     st.session_state.gemini_messages.append(
         {
@@ -309,6 +390,7 @@ def confirm_gemini_mode(home, automation, activity_store):
         }
     )
     st.session_state.pending_gemini_mode = None
+    resume_har_demo_after_approval()
 
 
 def cancel_gemini_mode():
@@ -324,6 +406,7 @@ def cancel_gemini_mode():
         }
     )
     st.session_state.pending_gemini_mode = None
+    resume_har_demo_after_approval()
 
 
 def confirm_gemini_unlock(home, activity_store):
@@ -345,6 +428,7 @@ def confirm_gemini_unlock(home, activity_store):
         }
     )
     st.session_state.pending_gemini_unlock = False
+    resume_har_demo_after_approval()
 
 
 def cancel_gemini_unlock():
@@ -359,6 +443,7 @@ def cancel_gemini_unlock():
         }
     )
     st.session_state.pending_gemini_unlock = False
+    resume_har_demo_after_approval()
 
 
 def run_sensor_rules(home, activity_store, automation):
@@ -394,34 +479,79 @@ def advance_har_demo(
 
     sample_index = order[cursor]
     result = predict_activity(test_features.iloc[sample_index].to_numpy())
+    predicted_activity = result["activity"]
     actual_activity = ACTIVITIES[int(test_labels.iloc[sample_index, 0])]
     prediction_id = activity_store.record_prediction(
         sample_index,
-        result["activity"],
+        predicted_activity,
         actual_activity,
         result["confidence"],
     )
-    automation_result = run_logged_action(
-        home,
-        activity_store,
-        "Activity demo",
-        f"Apply {result['activity']} automation",
-        automation.apply_activity,
-        (result["activity"],),
-        prediction_id=prediction_id,
+    recent_activities = st.session_state.setdefault(
+        "har_demo_recent_activities", []
     )
-    activity_store.record_automation(
-        prediction_id,
-        automation_result.get("selected_mode"),
-        automation_result["success"],
-        confirmed=False,
+    recent_activities.append(predicted_activity)
+    streak = compute_activity_streak(recent_activities, predicted_activity)
+    sedentary_streak = compute_sedentary_streak(recent_activities)
+    if should_send_sedentary_reminder(sedentary_streak):
+        activity_store.record_sedentary_reminder(
+            prediction_id,
+            predicted_activity,
+            sedentary_streak,
+        )
+        st.session_state.latest_sedentary_reminder = {
+            "activity": predicted_activity,
+            "streak": sedentary_streak,
+        }
+    suppressed_activity = st.session_state.get(
+        "har_demo_suppressed_checkin_activity"
     )
+    if suppressed_activity and suppressed_activity != predicted_activity:
+        st.session_state.har_demo_suppressed_checkin_activity = None
+
+    action = get_demo_action(
+        predicted_activity,
+        streak,
+        current_mode=st.session_state.get("current_home_mode"),
+        suppressed_activity=st.session_state.get(
+            "har_demo_suppressed_checkin_activity"
+        ),
+    )
+    applied_mode = None
+    if action["action"] == "apply_mode":
+        automation_result = run_logged_action(
+            home,
+            activity_store,
+            "Activity demo",
+            f"Apply {action['mode']} after sustained {predicted_activity}",
+            automation.apply_activity,
+            (predicted_activity,),
+            prediction_id=prediction_id,
+        )
+        applied_mode = automation_result.get("selected_mode")
+        st.session_state.current_home_mode = applied_mode
+        activity_store.record_automation(
+            prediction_id,
+            applied_mode,
+            automation_result["success"],
+            confirmed=False,
+        )
+    elif action["action"] == "confirm_away":
+        st.session_state.har_demo_pending_checkin = {
+            "prediction_id": prediction_id,
+            "sample_index": sample_index,
+            "activity": predicted_activity,
+            "streak": streak,
+        }
+        st.session_state.har_demo_running = False
+
     st.session_state.har_demo_result = {
         "sample_index": sample_index,
-        "activity": result["activity"],
+        "activity": predicted_activity,
         "actual_activity": actual_activity,
         "confidence": result["confidence"],
-        "mode": automation_result.get("selected_mode"),
+        "streak": streak,
+        "mode": applied_mode or st.session_state.get("current_home_mode"),
         "prediction_id": prediction_id,
     }
     st.session_state.har_demo_cursor = cursor + 1
@@ -430,20 +560,100 @@ def advance_har_demo(
 
 
 def start_har_demo(sample_count):
-    st.session_state.har_demo_order = np.random.default_rng().permutation(
-        sample_count
-    ).tolist()
+    st.session_state.har_demo_order = get_scripted_sample_indices(sample_count)
     st.session_state.har_demo_cursor = 0
     st.session_state.har_demo_last_refresh_count = None
     st.session_state.har_demo_result = None
+    st.session_state.har_demo_recent_activities = []
+    st.session_state.latest_sedentary_reminder = None
+    st.session_state.har_demo_pending_checkin = None
+    st.session_state.har_demo_suppressed_checkin_activity = None
+    st.session_state.har_demo_approval_resume = False
+    st.session_state.har_demo_running = True
+
+
+def resolve_har_demo_checkin(
+    home,
+    automation,
+    activity_store,
+    confirm_away,
+):
+    checkin = st.session_state.get("har_demo_pending_checkin")
+    if checkin is None:
+        raise ValueError("There is no activity demo confirmation pending.")
+
+    prediction_id = checkin["prediction_id"]
+    if confirm_away:
+        run_logged_action(
+            home,
+            activity_store,
+            "Activity demo",
+            "Confirm AWAY after sustained WALKING_DOWNSTAIRS",
+            automation.set_mode,
+            ("AWAY",),
+            prediction_id=prediction_id,
+        )
+        activity_store.record_automation(
+            prediction_id,
+            "AWAY",
+            True,
+            confirmed=True,
+        )
+        st.session_state.current_home_mode = "AWAY"
+    else:
+        activity_store.record_automation(
+            prediction_id,
+            None,
+            False,
+            confirmed=False,
+        )
+        st.session_state.har_demo_suppressed_checkin_activity = checkin[
+            "activity"
+        ]
+
+    st.session_state.har_demo_pending_checkin = None
+    st.session_state.har_demo_last_refresh_count = None
     st.session_state.har_demo_running = True
 
 
 def pause_har_demo():
     st.session_state.har_demo_running = False
+    st.session_state.har_demo_approval_resume = False
 
 
 def resume_har_demo():
+    st.session_state.har_demo_last_refresh_count = None
+    st.session_state.har_demo_running = True
+
+
+def dismiss_sedentary_reminder():
+    st.session_state.latest_sedentary_reminder = None
+
+
+def has_pending_approval():
+    return bool(
+        st.session_state.get("unlock_pending", False)
+        or st.session_state.get("pending_gemini_mode")
+        or st.session_state.get("pending_gemini_unlock", False)
+        or st.session_state.get("har_demo_pending_checkin")
+    )
+
+
+def pause_har_demo_for_approval():
+    if st.session_state.get("har_demo_running", False):
+        st.session_state.har_demo_approval_resume = True
+        st.session_state.har_demo_last_refresh_count = None
+        st.session_state.har_demo_running = False
+
+
+def resume_har_demo_after_approval():
+    if (
+        not st.session_state.get("har_demo_approval_resume", False)
+        or has_pending_approval()
+    ):
+        return
+    st.session_state.har_demo_approval_resume = False
+    st.session_state.har_demo_last_refresh_count = None
     st.session_state.har_demo_running = True
 
 
@@ -452,6 +662,9 @@ home, automation = initialize_home()
 activity_store = initialize_activity_store()
 devices = home.devices
 st.session_state.setdefault("har_demo_interval", 1)
+st.session_state.setdefault("har_demo_approval_resume", False)
+if has_pending_approval():
+    pause_har_demo_for_approval()
 if st.session_state.get("har_demo_running", False):
     refresh_count = st_autorefresh(
         interval=st.session_state.har_demo_interval * 1000,
@@ -472,9 +685,9 @@ if st.session_state.get("har_demo_running", False):
         )
 
 st.title("Smart Home Control Panel")
-st.caption("Virtual device simulation. State is kept for this browser session.")
+render_activity_overlay()
 
-current_mode = getattr(automation, "current_mode", None)
+current_mode = st.session_state.get("current_home_mode")
 
 st.subheader("Home modes")
 mode_columns = st.columns(4)
@@ -484,15 +697,8 @@ for column, mode in zip(mode_columns, HomeAutomation.VALID_MODES):
         mode,
         key=f"mode_{mode}",
         active=(current_mode == mode),
-        on_click=run_logged_action,
-        args=(
-            home,
-            activity_store,
-            "Home mode",
-            f"Set home mode to {mode}",
-            automation.set_mode,
-            (mode,),
-        ),
+        on_click=run_logged_home_mode,
+        args=(home, activity_store, automation, mode),
         width="stretch",
     )
 
@@ -676,6 +882,7 @@ with door.container(border=True):
             "Unlock door",
             key="request_unlock",
             on_click=request_unlock,
+            disabled=has_pending_approval(),
         )
         if st.session_state.get("unlock_pending", False):
             st.warning("Confirm that you want to unlock the door.")
@@ -773,6 +980,39 @@ with sensors.container(border=True):
 st.divider()
 st.subheader("AI Assistant")
 assistant_agent = st.session_state.get("assistant_agent")
+pending_checkin = st.session_state.get("har_demo_pending_checkin")
+if pending_checkin:
+    st.warning(
+        "Are you leaving? Confirming sets AWAY, turns off powered "
+        "devices, and locks the door."
+    )
+    confirm, continue_demo = st.columns(2)
+    confirm.button(
+        "Confirm AWAY",
+        key="confirm_har_demo_away",
+        on_click=resolve_har_demo_checkin,
+        args=(home, automation, activity_store, True),
+    )
+    continue_demo.button(
+        "Continue without changes",
+        key="continue_har_demo_without_away",
+        on_click=resolve_har_demo_checkin,
+        args=(home, automation, activity_store, False),
+    )
+
+sedentary_reminder = st.session_state.get("latest_sedentary_reminder")
+if sedentary_reminder:
+    reminder_column, dismiss_column = st.columns([8, 1])
+    reminder_column.info(
+        f"Sedentary reminder: {sedentary_reminder['streak']} consecutive "
+        "sedentary samples. Consider standing up and moving around."
+    )
+    dismiss_column.button(
+        "OK",
+        key="dismiss_sedentary_reminder",
+        on_click=dismiss_sedentary_reminder,
+    )
+
 if assistant_agent is None:
     provider = st.selectbox(
         "AI provider",
@@ -808,24 +1048,12 @@ if assistant_agent is None:
         st.error(st.session_state.assistant_connection_error)
     st.info("Connect an AI provider to ask about the home and its history.")
 else:
-    provider_name = (
-        "Ollama (local)"
-        if isinstance(assistant_agent, OllamaDashboardAgent)
-        else "Gemini"
-    )
-    st.success(f"{provider_name} · {assistant_agent.model}")
     st.caption(
         st.session_state.get(
             "assistant_connection_notice",
             "The assistant is connected for this session.",
         )
     )
-    st.button(
-        "Disconnect assistant",
-        key="disconnect_assistant",
-        on_click=disconnect_assistant,
-    )
-
     for message in st.session_state.get("gemini_messages", []):
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
@@ -866,12 +1094,11 @@ else:
             key="cancel_gemini_unlock",
             on_click=cancel_gemini_unlock,
         )
-
     with st.container():
         prompt = st.chat_input(
             "Ask about or control the home",
             key="gemini_chat_input",
-            disabled=pending_unlock,
+            disabled=has_pending_approval(),
         )
     if prompt:
         st.session_state.gemini_messages.append(
@@ -889,6 +1116,8 @@ else:
                 st.session_state.pending_gemini_mode = result["pending_mode"]
             if result["pending_unlock"]:
                 st.session_state.pending_gemini_unlock = True
+            if result["pending_mode"] or result["pending_unlock"]:
+                pause_har_demo_for_approval()
 
         st.session_state.gemini_messages.append(
             {"role": "assistant", "content": assistant_message}
@@ -898,8 +1127,9 @@ else:
 st.divider()
 st.subheader("Human activity recognition demo")
 st.caption(
-    "Replay UCI-HAR test samples in random order and see how predicted "
-    "activities change the virtual home."
+    "Follow a fixed sequence of activities. Each mode changes only after "
+    f"{STREAK_THRESHOLD} consecutive matching predictions; "
+    "leaving requires confirmation."
 )
 
 if not HAR_TEST_FEATURES.is_file() or not HAR_TEST_LABELS.is_file():
@@ -925,13 +1155,18 @@ else:
     demo_started = bool(demo_order)
     demo_finished = demo_started and demo_cursor >= len(demo_order)
     demo_running = st.session_state.get("har_demo_running", False)
+    pending_checkin = st.session_state.get("har_demo_pending_checkin")
+    approval_pending = has_pending_approval()
 
-    if not demo_started:
+    if pending_checkin:
+        st.info("The demo is waiting for your decision in AI Assistant.")
+    elif not demo_started:
         control_columns[1].button(
             "Start demo",
             key="start_har_demo",
             on_click=start_har_demo,
             args=(len(test_features),),
+            disabled=approval_pending,
         )
     elif demo_running:
         control_columns[1].button(
@@ -944,91 +1179,101 @@ else:
             key="restart_har_demo",
             on_click=start_har_demo,
             args=(len(test_features),),
+            disabled=approval_pending,
         )
     elif demo_finished:
-        st.success("Demo complete: all samples were played without repetition.")
+        st.success("The scripted activity sequence is complete.")
         control_columns[1].button(
             "Restart",
             key="restart_har_demo",
             on_click=start_har_demo,
             args=(len(test_features),),
+            disabled=approval_pending,
         )
     else:
-        st.info(f"Demo paused at sample {demo_cursor} of {len(demo_order)}.")
+        if approval_pending:
+            st.info(
+                "Demo paused while an action awaits your approval. "
+                "It will resume after you confirm or cancel."
+            )
+        else:
+            st.info(f"Demo paused at sample {demo_cursor} of {len(demo_order)}.")
         control_columns[1].button(
             "Resume",
             key="resume_har_demo",
             on_click=resume_har_demo,
+            disabled=approval_pending,
         )
         control_columns[2].button(
             "Restart",
             key="restart_har_demo",
             on_click=start_har_demo,
             args=(len(test_features),),
+            disabled=approval_pending,
         )
 
     demo_result = st.session_state.get("har_demo_result")
     if demo_result:
         st.caption(
             f"Sample {demo_cursor} of {len(demo_order)} "
-            "(random order, no repeats)"
+            "(fixed scripted order)"
         )
-        demo_columns = st.columns(4)
+        demo_columns = st.columns(5)
         demo_columns[0].metric("Predicted activity", demo_result["activity"])
         demo_columns[1].metric("Dataset label", demo_result["actual_activity"])
         demo_columns[2].metric("Confidence", f"{demo_result['confidence']:.1%}")
-        demo_columns[3].metric("Selected mode", demo_result["mode"] or "—")
-
+        demo_columns[3].metric("Activity streak", demo_result["streak"])
+        demo_columns[4].metric("Home mode", demo_result["mode"] or "—")
 st.divider()
-st.subheader("Recent activity history")
-history = activity_store.get_recent_predictions()
-if history:
-    history_frame = pd.DataFrame(history).rename(
-        columns={
-            "id": "ID",
-            "created_at": "Timestamp",
-            "sample_index": "Sample",
-            "predicted_activity": "Predicted activity",
-            "actual_activity": "Dataset label",
-            "confidence": "Confidence",
-            "automation_confirmed": "User confirmed",
-            "applied_mode": "Applied mode",
-            "automation_success": "Automation succeeded",
-        }
-    )
-    history_frame["Confidence"] = history_frame["Confidence"].map(
-        lambda value: f"{value:.1%}"
-    )
-    history_frame["User confirmed"] = history_frame["User confirmed"].map(
-        {0: "No", 1: "Yes"}
-    )
-    history_frame["Automation succeeded"] = history_frame[
-        "Automation succeeded"
-    ].map({0: "No", 1: "Yes"})
-    st.dataframe(history_frame, hide_index=True, width="stretch")
-else:
-    st.info("Start the activity demo to populate this history.")
-
-st.divider()
-st.subheader("Past Actions")
-past_actions = activity_store.get_recent_actions()
-if past_actions:
-    for action in past_actions:
-        title = (
-            f"{action['created_at']} · {action['source']} · "
-            f"{action['description']}"
+with st.expander("Recent activity history", expanded=False):
+    history = activity_store.get_recent_predictions()
+    if history:
+        history_frame = pd.DataFrame(history).rename(
+            columns={
+                "id": "ID",
+                "created_at": "Timestamp",
+                "sample_index": "Sample",
+                "predicted_activity": "Predicted activity",
+                "actual_activity": "Dataset label",
+                "confidence": "Confidence",
+                "automation_confirmed": "User confirmed",
+                "applied_mode": "Applied mode",
+                "automation_success": "Automation succeeded",
+            }
         )
-        with st.expander(title, key=f"past_action_{action['id']}"):
-            for change in action["device_changes"]:
-                st.markdown(f"**{change['device_id']}**")
-                before = change["before"]
-                after = change["after"]
-                details = [
-                    f"{field.replace('_', ' ').title()}: "
-                    f"{before.get(field, '—')} → {value}"
-                    for field, value in after.items()
-                    if before.get(field) != value
-                ]
-                st.write(" · ".join(details))
-else:
-    st.info("No device changes have been recorded yet.")
+        history_frame["Confidence"] = history_frame["Confidence"].map(
+            lambda value: f"{value:.1%}"
+        )
+        history_frame["User confirmed"] = history_frame["User confirmed"].map(
+            {0: "No", 1: "Yes"}
+        )
+        history_frame["Automation succeeded"] = history_frame[
+            "Automation succeeded"
+        ].map({0: "No", 1: "Yes"})
+        st.dataframe(history_frame, hide_index=True, width="stretch")
+    else:
+        st.info("Start the activity demo to populate this history.")
+
+st.divider()
+with st.expander("Past Actions", expanded=False):
+    past_actions = activity_store.get_recent_actions()
+    if past_actions:
+        for action in past_actions:
+            title = (
+                f"{action['created_at']} · {action['source']} · "
+                f"{action['description']}"
+            )
+            with st.expander(title, key=f"past_action_{action['id']}"):
+                for change in action["device_changes"]:
+                    st.markdown(f"**{change['device_id']}**")
+                    before = change["before"]
+                    after = change["after"]
+                    details = [
+                        f"{field.replace('_', ' ').title()}: "
+                        f"{before.get(field, '—')} → {value}"
+                        for field, value in after.items()
+                        if before.get(field) != value
+                    ]
+                    st.write(" · ".join(details))
+    else:
+        st.info("No device changes have been recorded yet.")

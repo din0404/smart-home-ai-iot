@@ -12,6 +12,20 @@ from src.virtual_iot import VirtualSmartHome
 
 
 class OllamaDashboardAgentTests(unittest.TestCase):
+    def test_context_tools_are_available(self):
+        names = {
+            tool["function"]["name"]
+            for tool in OllamaDashboardAgent._tools()
+        }
+
+        self.assertTrue(
+            {
+                "get_current_time",
+                "get_activity_history",
+                "get_recent_sedentary_reminders",
+            }.issubset(names)
+        )
+
     def create_agent(self):
         home = VirtualSmartHome()
         light = LightingDevice()

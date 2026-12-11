@@ -1,10 +1,18 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from src.utils.open_meteo import OpenMeteoClient
 
 
 class DashboardAgentBase:
     """Shared home actions and confirmation handling for chat providers."""
 
-    def __init__(self, automation, activity_store, source="AI assistant"):
+    def __init__(
+        self,
+        automation,
+        activity_store,
+        source="AI assistant",
+    ):
         self.automation = automation
         self.activity_store = activity_store
         self.source = source
@@ -17,11 +25,34 @@ class DashboardAgentBase:
         devices = self.automation.home.devices
         if name == "get_home_state":
             return self.automation.home.get_home_state()
+        if name == "get_current_time":
+            current_time = datetime.now(ZoneInfo("Asia/Seoul"))
+            return {
+                "timezone": "Asia/Seoul",
+                "date": current_time.date().isoformat(),
+                "time": current_time.strftime("%H:%M:%S"),
+                "day_of_week": current_time.strftime("%A"),
+            }
         if name == "get_recent_actions":
             return {"actions": self.activity_store.get_recent_actions(limit=10)}
         if name == "get_recent_activity_predictions":
             return {
                 "predictions": self.activity_store.get_recent_predictions(limit=10)
+            }
+        if name == "get_activity_history":
+            return {
+                "timezone": "Asia/Seoul",
+                "predictions": self.activity_store.get_activity_history(
+                    args["start_date"],
+                    args["end_date"],
+                ),
+            }
+        if name == "get_recent_sedentary_reminders":
+            return {
+                "timezone": "Asia/Seoul",
+                "reminders": self.activity_store.get_recent_sedentary_reminders(
+                    limit=10
+                )
             }
         if name == "get_seoul_weather":
             return self.weather.get_current_weather()

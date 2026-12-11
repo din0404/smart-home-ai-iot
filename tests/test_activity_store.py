@@ -1,6 +1,9 @@
+import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from src.storage.activity_store import ActivityStore
 
@@ -72,6 +75,74 @@ class ActivityStoreTests(unittest.TestCase):
     def test_rejects_non_positive_history_limit(self):
         with self.assertRaises(ValueError):
             self.store.get_recent_predictions(0)
+
+    def test_activity_history_uses_inclusive_seoul_dates(self):
+        prediction_id = self.store.record_prediction(
+            sample_index=12,
+            predicted_activity="SITTING",
+            actual_activity="SITTING",
+            confidence=0.95,
+        )
+        today = datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
+
+        history = self.store.get_activity_history(today, today)
+
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["id"], prediction_id)
+        self.assertTrue(history[0]["created_at"].endswith("+09:00"))
+        with self.assertRaisesRegex(ValueError, "Start date"):
+            self.store.get_activity_history("2026-12-02", "2026-12-01")
+
+    def test_activity_history_includes_utc_rows_on_seoul_calendar_date(self):
+        with sqlite3.connect(self.store.db_path) as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO activity_predictions (
+                    created_at,
+                    sample_index,
+                    predicted_activity,
+                    actual_activity,
+                    confidence
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    "2026-03-01 15:30:00",
+                    12,
+                    "SITTING",
+                    "SITTING",
+                    0.95,
+                ),
+            )
+            prediction_id = cursor.lastrowid
+
+        history = self.store.get_activity_history("2026-03-02", "2026-03-02")
+
+        self.assertEqual([item["id"] for item in history], [prediction_id])
+        self.assertEqual(
+            history[0]["created_at"],
+            "2026-03-02T00:30:00+09:00",
+        )
+
+    def test_records_and_returns_sedentary_reminders(self):
+        prediction_id = self.store.record_prediction(
+            sample_index=12,
+            predicted_activity="LAYING",
+            actual_activity="LAYING",
+            confidence=0.95,
+        )
+        self.store.record_sedentary_reminder(
+            prediction_id,
+            "LAYING",
+            4,
+        )
+
+        reminder = self.store.get_recent_sedentary_reminders()[0]
+
+        self.assertEqual(reminder["prediction_id"], prediction_id)
+        self.assertEqual(reminder["activity"], "LAYING")
+        self.assertEqual(reminder["sedentary_streak"], 4)
+        self.assertTrue(reminder["created_at"].endswith("+09:00"))
 
     def test_records_changed_device_states(self):
         previous_state = {
