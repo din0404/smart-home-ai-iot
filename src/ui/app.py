@@ -1158,66 +1158,63 @@ else:
     pending_checkin = st.session_state.get("har_demo_pending_checkin")
     approval_pending = has_pending_approval()
 
-    if pending_checkin:
-        st.info("The demo is waiting for your decision in AI Assistant.")
-    elif not demo_started:
-        control_columns[1].button(
-            "Start demo",
-            key="start_har_demo",
-            on_click=start_har_demo,
-            args=(len(test_features),),
-            disabled=approval_pending,
-        )
-    elif demo_running:
-        control_columns[1].button(
-            "Pause",
-            key="pause_har_demo",
-            on_click=pause_har_demo,
-        )
-        control_columns[2].button(
-            "Restart",
-            key="restart_har_demo",
-            on_click=start_har_demo,
-            args=(len(test_features),),
-            disabled=approval_pending,
-        )
-    elif demo_finished:
-        st.success("The scripted activity sequence is complete.")
-        control_columns[1].button(
-            "Restart",
-            key="restart_har_demo",
-            on_click=start_har_demo,
-            args=(len(test_features),),
-            disabled=approval_pending,
-        )
-    else:
-        if approval_pending:
-            st.info(
-                "Demo paused while an action awaits your approval. "
-                "It will resume after you confirm or cancel."
+    if not pending_checkin:
+        if not demo_started:
+            control_columns[1].button(
+                "Start demo",
+                key="start_har_demo",
+                on_click=start_har_demo,
+                args=(len(test_features),),
+                disabled=approval_pending,
+            )
+        elif demo_running:
+            control_columns[1].button(
+                "Pause",
+                key="pause_har_demo",
+                on_click=pause_har_demo,
+            )
+            control_columns[2].button(
+                "Restart",
+                key="restart_har_demo",
+                on_click=start_har_demo,
+                args=(len(test_features),),
+                disabled=approval_pending,
+            )
+        elif demo_finished:
+            st.success("The scripted activity sequence is complete.")
+            control_columns[1].button(
+                "Restart",
+                key="restart_har_demo",
+                on_click=start_har_demo,
+                args=(len(test_features),),
+                disabled=approval_pending,
             )
         else:
-            st.info(f"Demo paused at sample {demo_cursor} of {len(demo_order)}.")
-        control_columns[1].button(
-            "Resume",
-            key="resume_har_demo",
-            on_click=resume_har_demo,
-            disabled=approval_pending,
-        )
-        control_columns[2].button(
-            "Restart",
-            key="restart_har_demo",
-            on_click=start_har_demo,
-            args=(len(test_features),),
-            disabled=approval_pending,
-        )
+            if approval_pending:
+                st.info(
+                    "Demo paused while an action awaits your approval. "
+                    "It will resume after you confirm or cancel."
+                )
+            else:
+                st.info(
+                    f"Demo paused at sample {demo_cursor} of {len(demo_order)}."
+                )
+            control_columns[1].button(
+                "Resume",
+                key="resume_har_demo",
+                on_click=resume_har_demo,
+                disabled=approval_pending,
+            )
+            control_columns[2].button(
+                "Restart",
+                key="restart_har_demo",
+                on_click=start_har_demo,
+                args=(len(test_features),),
+                disabled=approval_pending,
+            )
 
     demo_result = st.session_state.get("har_demo_result")
     if demo_result:
-        st.caption(
-            f"Sample {demo_cursor} of {len(demo_order)} "
-            "(fixed scripted order)"
-        )
         demo_columns = st.columns(5)
         demo_columns[0].metric("Predicted activity", demo_result["activity"])
         demo_columns[1].metric("Dataset label", demo_result["actual_activity"])
