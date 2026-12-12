@@ -78,6 +78,72 @@ class OllamaDashboardAgentTests(unittest.TestCase):
         self.assertIn('"confirmation_required": true', tool_message["content"])
         self.assertTrue(home.devices["main_door_lock"].get_state()["locked"])
 
+    def test_run_request_proposes_away_and_reports_seoul_conditions(self):
+        agent, home, _, _, _ = self.create_agent()
+        agent.weather = Mock()
+        agent.weather.get_current_weather.return_value = {
+            "city": "Seoul",
+            "temperature": 18.5,
+            "condition": "Partly cloudy",
+            "source": "Open-Meteo",
+        }
+        agent.weather.get_current_air_quality.return_value = {
+            "city": "Seoul",
+            "us_aqi": 61,
+            "us_aqi_category": "Moderate",
+            "source": "Open-Meteo",
+        }
+        agent._request = Mock(
+            side_effect=[
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "name": "propose_home_mode",
+                                    "arguments": {"mode": "AWAY"},
+                                }
+                            },
+                            {
+                                "function": {
+                                    "name": "get_seoul_weather",
+                                    "arguments": {},
+                                }
+                            },
+                            {
+                                "function": {
+                                    "name": "get_seoul_air_quality",
+                                    "arguments": {},
+                                }
+                            },
+                        ],
+                    }
+                },
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": (
+                            "Seoul is 18.5 C and partly cloudy, with moderate "
+                            "air quality (US AQI 61, Open-Meteo). Would you "
+                            "like to confirm AWAY mode?"
+                        ),
+                    }
+                },
+            ]
+        )
+
+        result = agent.ask("I'm going out for a run.")
+
+        self.assertEqual(result["pending_mode"], "AWAY")
+        self.assertIn("18.5 C", result["text"])
+        self.assertIn("moderate air quality", result["text"])
+        self.assertIn("confirm AWAY", result["text"])
+        agent.weather.get_current_weather.assert_called_once()
+        agent.weather.get_current_air_quality.assert_called_once()
+        self.assertTrue(home.devices["main_door_lock"].get_state()["locked"])
+
     def test_device_tool_uses_shared_action_and_logs_the_change(self):
         agent, _, light, _, store = self.create_agent()
         agent._request = Mock(

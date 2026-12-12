@@ -331,11 +331,19 @@ class GeminiDashboardAgentTests(unittest.TestCase):
             {"error": "service offline"},
         )
 
-    def test_weather_followup_preserves_pending_away_confirmation(self):
+    def test_run_request_proposes_away_and_reports_seoul_conditions(self):
         weather = Mock()
         weather.get_current_weather.return_value = {
             "city": "Seoul",
             "temperature": 18.5,
+            "condition": "Partly cloudy",
+            "source": "Open-Meteo",
+        }
+        weather.get_current_air_quality.return_value = {
+            "city": "Seoul",
+            "us_aqi": 61,
+            "us_aqi_category": "Moderate",
+            "source": "Open-Meteo",
         }
         chat = Mock()
         chat.send_message.side_effect = [
@@ -344,21 +352,18 @@ class GeminiDashboardAgentTests(unittest.TestCase):
                     SimpleNamespace(
                         name="propose_home_mode",
                         args={"mode": "AWAY"},
-                    )
+                    ),
+                    SimpleNamespace(name="get_seoul_weather", args={}),
+                    SimpleNamespace(name="get_seoul_air_quality", args={}),
                 ]
             ),
             SimpleNamespace(
                 function_calls=None,
-                text="I've proposed AWAY. Would you like Seoul weather or air quality?",
-            ),
-            SimpleNamespace(
-                function_calls=[
-                    SimpleNamespace(name="get_seoul_weather", args={})
-                ]
-            ),
-            SimpleNamespace(
-                function_calls=None,
-                text="Seoul is currently 18.5 C.",
+                text=(
+                    "Seoul is 18.5 C and partly cloudy, with moderate air "
+                    "quality (US AQI 61, Open-Meteo). Would you like to "
+                    "confirm AWAY mode?"
+                ),
             ),
         ]
         client = Mock()
@@ -377,17 +382,15 @@ class GeminiDashboardAgentTests(unittest.TestCase):
                 api_key="test-key",
                 model="test-model",
             )
-            first_result = agent.ask("I'm going out for a run.")
-            self.assertEqual(first_result["pending_mode"], "AWAY")
-            self.assertIn("weather or air quality", first_result["text"])
-            second_result = agent.ask("Yes, tell me the current temperature.")
+            result = agent.ask("I'm going out for a run.")
 
-        self.assertEqual(second_result["pending_mode"], "AWAY")
-        self.assertEqual(second_result["text"], "Seoul is currently 18.5 C.")
+        self.assertEqual(result["pending_mode"], "AWAY")
+        self.assertIn("18.5 C", result["text"])
+        self.assertIn("moderate air quality", result["text"])
+        self.assertIn("confirm AWAY", result["text"])
         weather.get_current_weather.assert_called_once()
+        weather.get_current_air_quality.assert_called_once()
         self.assertIsNotNone(agent.pending_mode)
-        agent.record_mode_result("AWAY", applied=True)
-        self.assertIsNone(agent.pending_mode)
 
 
 if __name__ == "__main__":

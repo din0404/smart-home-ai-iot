@@ -173,8 +173,9 @@ sensors. The APIs require an internet connection but no additional API key:
 [Weather Forecast API](https://open-meteo.com/en/docs) and
 [Air Quality API](https://open-meteo.com/en/docs/air-quality-api).
 When the user says they are heading out or going for a run, the assistant
-proposes the `AWAY` mode and offers to check Seoul's weather or air quality.
-The user can ask for those conditions while the mode proposal is awaiting
+proposes the `AWAY` mode and retrieves Seoul's current weather and air quality
+in the same response. It reports the temperature, conditions, and air-quality
+index, then asks the user to confirm `AWAY`. The mode is not applied until
 confirmation.
 
 ## Run the Project
